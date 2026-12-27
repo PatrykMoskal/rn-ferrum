@@ -35,6 +35,11 @@ test("abort stops the running work", async () => {
     fullCpu = cpuMs(start);
     fullTime = performance.now() - startTime;
   } while (fullTime <= 400 && limit < maxLimit);
+  assert.ok(
+    fullTime > 400,
+    `countPrimes(${limit}) takes only ${Math.round(fullTime)} ms on this machine. ` +
+      "This test needs more than 400 ms: raise MAX_LIMIT in rust/src/lib.rs and maxLimit here.",
+  );
 
   const controller = new AbortController();
   let start = process.cpuUsage();

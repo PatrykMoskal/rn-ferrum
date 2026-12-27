@@ -9,7 +9,12 @@ The TypeScript API comes from the Rust code.
 | Tool | Version |
 | --- | --- |
 | Node | 22.13 or later |
-| Rust | Rust 1.88 or later, installed with rustup |
+| Bun | 1 or later |
+| Rust | Rust 1.88 or later, installed with rustup 1.28 or later |
+| Rust targets for Android | `aarch64-linux-android` and `x86_64-linux-android` |
+| Rust targets for iOS | `aarch64-apple-ios` and `aarch64-apple-ios-sim`, or `x86_64-apple-ios` for the simulator on a Mac with an Intel processor |
+| cargo-ndk | for Android |
+| Android SDK | for Android, with `ANDROID_HOME` set to its directory |
 | Android NDK | 28 or later |
 | Xcode and CocoaPods | for iOS, only on a Mac |
 
@@ -40,6 +45,27 @@ Use a development build.
 
 `npm pack` and `npm publish` run `ferrum check-package` first.
 It stops them when a build is missing, or when a file changed after the last build.
+These changes count:
+
+- Rust code in `rust/`, and in crates that `rust/Cargo.toml` uses by `path` or `[patch]`.
+- `Cargo.toml`, `Cargo.lock` and `ubrn.config.yaml`.
+- Cargo config files and Rust toolchain files, from `rust/` up to the root of the Git repository.
+- The name and the version in `package.json`.
+- The files that a build writes to `src/generated`, and the native code.
+
+The check does not see these changes.
+Run both builds again after one of them:
+
+- A new version of Rust, Xcode or the Android NDK.
+- A new version of the code generator, `uniffi-bindgen-react-native`.
+- An environment variable, such as `RUSTFLAGS`.
+- A Cargo config file or a toolchain setting outside the repository, such as `~/.cargo/config.toml`.
+- A file that a Cargo config file includes.
+- A file outside the crates that a build script or `include_bytes!` reads.
+- A crate in a `cargo vendor` directory that you edited.
+
+The build scripts run `ferrum record-build`, which records what the build used.
+It does not accept the options `--no-cargo`, `--no-jniLibs` and `--no-xcodebuild`, because they skip a part of the build.
 
 ## Test the module
 
