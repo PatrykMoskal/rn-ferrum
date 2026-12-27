@@ -245,6 +245,8 @@ dependencies = [
  "fast_image_resize",
  "futures-executor",
  "image",
+ "libc",
+ "png",
  "rn-ferrum",
  "tempfile",
  "thiserror",

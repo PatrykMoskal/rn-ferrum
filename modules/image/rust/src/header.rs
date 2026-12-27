@@ -1,9 +1,8 @@
 //! Reads what an image file declares, before its pixels are decoded.
 
 use crate::ImageError;
-use image::codecs::png::PngDecoder;
 use image::metadata::Orientation;
-use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{ImageFormat, ImageReader};
 use std::fmt::Display;
 use std::io::{BufRead, Seek};
 use zune_jpeg::zune_core::bytestream::ZByteReaderTrait;
@@ -20,6 +19,20 @@ const MAX_ALLOC: u64 = 256 * 1024 * 1024;
 /// more than 60 MiB of other data, such as a video after the end of a photo.
 const MAX_INPUT: u64 = MAX_ALLOC + 64 * 1024 * 1024;
 
+/// The largest side of a source image. A JPEG cannot declare more. The resize
+/// needs memory for each column and row, so a PNG with a side of millions of
+/// pixels would need gigabytes, although it has few pixels.
+const MAX_SOURCE_SIDE: u32 = 65_535;
+
+/// The most memory for the metadata of one image. Metadata is read before the
+/// job reserves its memory, and the profile in a PNG is compressed: a small
+/// file could need any amount. The limit is the one of the JPEG library, which
+/// has room for the largest profile that a JPEG can hold.
+const MAX_METADATA: usize = 16 * 1024 * 1024;
+
+/// The decoder and the encoder hold the profile, and the encoder writes it.
+const PROFILE_COPIES: u64 = 3;
+
 #[derive(PartialEq)]
 pub struct Header {
     pub format: ImageFormat,
@@ -29,22 +42,22 @@ pub struct Header {
     pub channels: u64,
     /// The memory in bytes that the decoder needs, with the decoded pixels.
     pub decoding: u64,
+    /// The memory in bytes for the metadata, during the whole job.
+    pub metadata: u64,
     pub orientation: Orientation,
-    /// A profile that describes RGB pixels.
-    pub icc_profile: Option<Vec<u8>>,
+    /// `false` if a PNG must be decoded without its ICC profile.
+    pub with_profile: bool,
 }
 
 impl Header {
     /// Rejects an image that is not a JPEG or PNG, or that is too large.
     pub fn read(mut input: impl BufRead + Seek) -> Result<Self, ImageError> {
         let format = ImageReader::new(&mut input).with_guessed_format()?.format();
-        let mut header = match format {
+        match format {
             Some(ImageFormat::Jpeg) => read_jpeg(input),
             Some(ImageFormat::Png) => read_png(input),
             _ => Err(ImageError::UnsupportedFormat),
-        }?;
-        header.icc_profile = header.icc_profile.filter(|profile| describes_rgb(profile));
-        Ok(header)
+        }
     }
 
     /// The size of the decoded pixels in bytes.
@@ -69,14 +82,32 @@ pub fn jpeg_decoder<T: ZByteReaderTrait>(input: T) -> JpegDecoder<T> {
         .set_strict_mode(true)
         .set_max_width(usize::MAX)
         .set_max_height(usize::MAX)
+        .jpeg_set_max_metadata_size(MAX_METADATA)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     JpegDecoder::new_with_options(input, options)
 }
 
-pub fn png_decoder<R: BufRead + Seek>(input: R) -> Result<PngDecoder<R>, ImageError> {
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_ALLOC);
-    PngDecoder::with_limits(input, limits).map_err(png_error)
+/// Opens a PNG and reads everything before the pixels. Text is skipped, because
+/// it could use a lot of memory for nothing.
+pub fn png_reader<R: BufRead + Seek>(
+    input: R,
+    with_profile: bool,
+) -> Result<png::Reader<R>, ImageError> {
+    let mut decoder = png::Decoder::new_with_limits(
+        input,
+        png::Limits {
+            bytes: MAX_METADATA,
+        },
+    );
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(!with_profile);
+    // Palettes and less than 8 bits become channels with 8 bits.
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let (width, height) = decoder.read_header_info().map_err(png_error)?.size();
+    if width.max(height) > MAX_SOURCE_SIDE {
+        return Err(ImageError::TooLarge);
+    }
+    decoder.read_info().map_err(png_error)
 }
 
 pub fn decode_error(error: impl Display) -> ImageError {
@@ -85,9 +116,9 @@ pub fn decode_error(error: impl Display) -> ImageError {
     }
 }
 
-pub fn png_error(error: image::ImageError) -> ImageError {
+pub fn png_error(error: png::DecodingError) -> ImageError {
     match error {
-        image::ImageError::Limits(_) => ImageError::TooLarge,
+        png::DecodingError::LimitsExceeded => ImageError::TooLarge,
         other => decode_error(other),
     }
 }
@@ -100,8 +131,8 @@ fn read_jpeg(input: impl BufRead + Seek) -> Result<Header, ImageError> {
         .ok_or_else(|| decode_error("the image has no header"))?;
     let (width, height) = (info.width.into(), info.height.into());
     let pixels = checked_pixels(width, height, 3)?;
-    let decoding = pixels + jpeg_coefficients(&mut decoder);
-    if info.sof.is_progressive() && decoding > MAX_ALLOC {
+    let decoding = pixels + jpeg_coefficients(&mut decoder)?;
+    if decoding > MAX_ALLOC {
         return Err(ImageError::TooLarge);
     }
     Ok(Header {
@@ -110,23 +141,24 @@ fn read_jpeg(input: impl BufRead + Seek) -> Result<Header, ImageError> {
         height,
         channels: 3,
         decoding,
-        orientation: decoder
-            .exif()
-            .and_then(|exif| Orientation::from_exif_chunk(exif))
-            .unwrap_or(Orientation::NoTransforms),
-        icc_profile: decoder.icc_profile(),
+        // The other metadata is not compressed. The decoder keeps the segments
+        // of extended XMP and joins them.
+        metadata: PROFILE_COPIES * profile_length(decoder.icc_profile().as_deref())
+            + 2 * info.extended_xmp.map_or(0, |xmp| xmp.len() as u64),
+        orientation: orientation(info.exif_data.as_deref()),
+        with_profile: true,
     })
 }
 
 /// The memory for the coefficients of the whole image. Most JPEG files need
 /// none: the decoder holds one row of blocks. A file with more than one scan
 /// needs the coefficients until the last scan.
-fn jpeg_coefficients<T: ZByteReaderTrait>(decoder: &mut JpegDecoder<T>) -> u64 {
-    if decoder.buffers_all_coefficients() != Some(true) {
-        return 0;
+fn jpeg_coefficients<T: ZByteReaderTrait>(decoder: &mut JpegDecoder<T>) -> Result<u64, ImageError> {
+    if decoder.buffers_all_coefficients() == Some(false) {
+        return Ok(0);
     }
     let (Some(info), Some(planes)) = (decoder.info(), decoder.raw_output().layout()) else {
-        return 0;
+        return Err(decode_error("the image has an unknown layout"));
     };
     let factors = planes.map(|plane| {
         (
@@ -145,21 +177,42 @@ fn jpeg_coefficients<T: ZByteReaderTrait>(decoder: &mut JpegDecoder<T>) -> u64 {
     } else {
         64 * 4
     };
-    blocks * block_size
+    Ok(blocks * block_size)
 }
 
-fn read_png(input: impl BufRead + Seek) -> Result<Header, ImageError> {
-    let mut decoder = png_decoder(input)?;
-    let (width, height) = decoder.dimensions();
-    let color = decoder.color_type();
-    let channels = if color.has_alpha() { 4 } else { 3 };
+/// A profile that does not fit in `MAX_METADATA` is left out, not an error: the
+/// pixels are valid without it. The limit also covers one row of pixels, up to
+/// 512 KiB. So if the profile leaves too little for the row, try without it.
+fn read_png(mut input: impl BufRead + Seek) -> Result<Header, ImageError> {
+    match read_png_header(&mut input, true) {
+        Err(ImageError::TooLarge) => {
+            input.rewind()?;
+            read_png_header(input, false)
+        }
+        result => result,
+    }
+}
+
+fn read_png_header(input: impl BufRead + Seek, with_profile: bool) -> Result<Header, ImageError> {
+    let reader = png_reader(input, with_profile)?;
+    let info = reader.info();
+    let (width, height) = info.size();
+    let (color, depth) = reader.output_color_type();
+    let has_alpha = matches!(color, png::ColorType::Rgba | png::ColorType::GrayscaleAlpha);
+    let channels = if has_alpha { 4 } else { 3 };
     let pixels = checked_pixels(width, height, channels)?;
-    let decoded = decoder.total_bytes();
+    let decoded = reader
+        .output_buffer_size()
+        .map_or(u64::MAX, |bytes| bytes as u64);
     if decoded > MAX_ALLOC {
         return Err(ImageError::TooLarge);
     }
     // Gray and 16-bit pixels are converted to a second buffer.
-    let is_converted = !matches!(color, ColorType::Rgb8 | ColorType::Rgba8);
+    let is_converted = depth != png::BitDepth::Eight
+        || matches!(
+            color,
+            png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha
+        );
     Ok(Header {
         format: ImageFormat::Png,
         width,
@@ -170,9 +223,19 @@ fn read_png(input: impl BufRead + Seek) -> Result<Header, ImageError> {
         } else {
             decoded
         },
-        orientation: decoder.orientation().map_err(png_error)?,
-        icc_profile: decoder.icc_profile().map_err(png_error)?,
+        metadata: PROFILE_COPIES * profile_length(info.icc_profile.as_deref()),
+        orientation: orientation(info.exif_metadata.as_deref()),
+        with_profile,
     })
+}
+
+fn orientation(exif: Option<&[u8]>) -> Orientation {
+    exif.and_then(Orientation::from_exif_chunk)
+        .unwrap_or(Orientation::NoTransforms)
+}
+
+fn profile_length(profile: Option<&[u8]>) -> u64 {
+    profile.map_or(0, |profile| profile.len() as u64)
 }
 
 /// The size of the decoded pixels in bytes. The decoders do not enforce a limit
@@ -188,10 +251,4 @@ fn checked_pixels(width: u32, height: u32, channels: u64) -> Result<u64, ImageEr
         return Err(ImageError::TooLarge);
     }
     Ok(bytes)
-}
-
-/// The output pixels are RGB, so a gray or CMYK profile would be wrong for them.
-fn describes_rgb(profile: &[u8]) -> bool {
-    // Bytes 16 to 20 of an ICC header name the color space of the data.
-    !matches!(profile.get(16..20), Some(b"GRAY" | b"CMYK"))
 }

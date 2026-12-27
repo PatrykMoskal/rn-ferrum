@@ -252,18 +252,21 @@ fn crc32(data: &[u8]) -> u32 {
     })
 }
 
+fn png_chunk(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    let mut chunk = (content.len() as u32).to_be_bytes().to_vec();
+    chunk.extend(kind);
+    chunk.extend(content);
+    chunk.extend(crc32(&chunk[4..]).to_be_bytes());
+    chunk
+}
+
 /// A PNG that declares a size but holds no pixels.
 fn png_header(width: u32, height: u32, color_type: u8) -> Vec<u8> {
-    let mut ihdr = b"IHDR".to_vec();
-    ihdr.extend(width.to_be_bytes());
-    ihdr.extend(height.to_be_bytes());
-    ihdr.extend([8, color_type, 0, 0, 0]);
+    let mut size = [width.to_be_bytes(), height.to_be_bytes()].concat();
+    size.extend([8, color_type, 0, 0, 0]);
     let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
-    for chunk in [ihdr.as_slice(), b"IDAT"] {
-        data.extend((chunk.len() as u32 - 4).to_be_bytes());
-        data.extend(chunk);
-        data.extend(crc32(chunk).to_be_bytes());
-    }
+    data.extend(png_chunk(b"IHDR", &size));
+    data.extend(png_chunk(b"IDAT", &[]));
     data
 }
 
@@ -351,6 +354,79 @@ fn jpeg_without_a_height_is_rejected_by_the_size_check() {
 
 /// More than the largest image within the pixel limit needs.
 const TOO_MANY_BYTES: usize = 320 * 1024 * 1024 + 1;
+
+/// The resize needs about 50 bytes for each column and row of the source. A few
+/// hundred kilobytes of PNG data could use gigabytes.
+#[test]
+fn png_side_above_65535_is_too_large() {
+    for (width, height) in [(80_000_000, 1), (1, 40_000_000), (65_536, 1), (1, 65_536)] {
+        assert_too_large(png_header(width, height, 2));
+    }
+}
+
+const MIB: usize = 1024 * 1024;
+
+fn png_with_icc(image: &DynamicImage, profile: Vec<u8>) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut encoder = PngEncoder::new(&mut data);
+    encoder.set_icc_profile(profile).unwrap();
+    image.write_with_encoder(encoder).unwrap();
+    data
+}
+
+/// The profile of a PNG is compressed, so a small file can hold a huge one.
+#[test]
+fn huge_png_icc_profile_is_left_out() {
+    let input = png_with_icc(&gradient(20, 20), vec![0; 17 * MIB]);
+    assert!(input.len() < 100_000);
+    let result = resize(input, options(10, 10, OutputFormat::Png)).unwrap();
+    assert_eq!((result.width, result.height), (10, 10));
+    assert!(icc_of(&result.data).is_none());
+}
+
+/// The limit for metadata also covers one row of pixels. This profile leaves
+/// too little for the widest row.
+#[test]
+fn widest_png_works_with_any_icc_profile() {
+    let row = DynamicImage::from(image::ImageBuffer::from_pixel(
+        65_535,
+        1,
+        image::Rgba([u16::MAX; 4]),
+    ));
+    for length in [128, 16 * MIB - 100_000, 17 * MIB] {
+        let input = png_with_icc(&row, vec![0; length]);
+        let result = resize(input, options(100, 100, OutputFormat::Png)).unwrap();
+        assert_eq!((result.width, result.height), (100, 1));
+        assert_eq!(icc_of(&result.data).is_some(), length == 128);
+    }
+}
+
+#[test]
+fn png_text_does_not_matter() {
+    let mut data = encode(&gradient(20, 20), ImageFormat::Png);
+    let mut text = b"Comment\0".to_vec();
+    text.resize(20 * MIB, b'a');
+    data.splice(33..33, png_chunk(b"tEXt", &text)); // after the IHDR chunk
+    assert!(resize(data, options(10, 10, OutputFormat::Png)).is_ok());
+}
+
+#[test]
+fn huge_png_exif_is_too_large() {
+    let mut data = encode(&gradient(20, 20), ImageFormat::Png);
+    data.splice(33..33, png_chunk(b"eXIf", &vec![0; 17 * MIB]));
+    assert_too_large(data);
+}
+
+/// Like a progressive JPEG, it needs the coefficients of the whole image.
+#[test]
+fn jpeg_with_a_scan_for_each_component_counts_the_coefficients() {
+    let mut data = jpeg(16, 16);
+    let scan = data.windows(2).position(|w| w == [0xFF, 0xDA]).unwrap();
+    // The first scan now holds one component.
+    data.splice(scan..scan + 14, [0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+    declare_size(&mut data, 9400, 9400);
+    assert_too_large(data);
+}
 
 #[test]
 fn oversized_data_is_too_large() {
@@ -485,5 +561,42 @@ fn path_can_contain_a_colon() {
         let output = dir.path().join("out:1.jpg");
         resize_file(input.to_str().unwrap(), &output).unwrap();
         assert_resized(&output);
+    }
+}
+
+/// The call runs on another thread, because a FIFO could block it for ever.
+fn io_reason(input: &Path) -> String {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let input = input.to_str().unwrap().to_owned();
+    std::thread::spawn(move || sender.send(resize_file(&input, Path::new("unused.jpg"))));
+    match receiver.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(Err(ImageError::Io { reason })) => reason,
+        Ok(other) => panic!("{:?}", other.map(|size| size.width)),
+        Err(_) => panic!("the call did not return"),
+    }
+}
+
+#[test]
+fn input_that_is_not_a_regular_file_is_an_io_error() {
+    let dir = tempdir().unwrap();
+    let fifo = dir.path().join("fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(made.unwrap().success());
+    assert_eq!(io_reason(&fifo), "the input is not a regular file");
+    assert_eq!(io_reason(dir.path()), "the input is a directory");
+}
+
+/// See src/memory.rs: with rayon in the resize step, the module can deadlock.
+/// tests/parallel.rs finds that only sometimes. The lock file lists a
+/// dependency only if its feature is on.
+#[test]
+fn image_libraries_do_not_use_rayon() {
+    let lock = include_str!("../Cargo.lock").replace("\r\n", "\n");
+    for library in ["fast_image_resize", "image"] {
+        let package = lock
+            .split("[[package]]")
+            .find(|package| package.contains(&format!("\nname = \"{library}\"\n")))
+            .unwrap();
+        assert!(!package.contains("\"rayon"), "{library} uses rayon");
     }
 }

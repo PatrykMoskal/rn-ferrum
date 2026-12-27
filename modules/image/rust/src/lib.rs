@@ -8,8 +8,7 @@ mod source;
 use header::{check_input_length, Header};
 use memory::MEMORY;
 use resize::{check_options, peak_memory, resize, stop_if};
-use source::{to_path, write_atomic};
-use std::fs::File;
+use source::{open_regular_file, to_path, write_atomic};
 use std::io::{BufReader, Cursor, Read, Seek};
 
 uniffi::setup_scaffolding!();
@@ -63,6 +62,10 @@ pub enum ImageError {
 }
 
 /// Fits an image into the box in `options`. It never enlarges the image.
+///
+/// All calls share a memory budget. A call that waits for memory delays the
+/// calls after it. The budget does not include `data` of calls that wait, or
+/// finished results. So do not start many calls with large `data` at one time.
 #[uniffi::export]
 pub async fn resize_image(
     data: Vec<u8>,
@@ -76,6 +79,9 @@ pub async fn resize_image(
 ///
 /// An abort is best effort: a call that is aborted at the last moment can still
 /// replace the output.
+///
+/// `input` must be a regular file. If `output` is a symbolic link, a regular
+/// file replaces the link, and the file it points to does not change.
 #[uniffi::export]
 pub async fn resize_image_file(
     input: String,
@@ -96,7 +102,7 @@ fn resize_data(
     check_input_length(length)?;
     let header = Header::read(Cursor::new(data))?;
     let _memory = MEMORY.reserve(length + peak_memory(&header, options), is_cancelled)?;
-    resize(data, header, options, is_cancelled)
+    resize(data, &header, options, is_cancelled)
 }
 
 fn resize_file(
@@ -107,7 +113,7 @@ fn resize_file(
 ) -> Result<ImageSize, ImageError> {
     check_options(options)?;
     let output = to_path(output)?;
-    let file = File::open(to_path(input)?)?;
+    let file = open_regular_file(&to_path(input)?)?;
     let length = file.metadata()?.len();
     check_input_length(length)?;
 
@@ -125,7 +131,7 @@ fn resize_file(
         });
     }
 
-    let image = resize(&data, header, options, is_cancelled)?;
+    let image = resize(&data, &header, options, is_cancelled)?;
     // A caller that gave up must not find its output replaced.
     stop_if(is_cancelled())?;
     write_atomic(&output, &image.data)?;
@@ -139,6 +145,7 @@ fn resize_file(
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::time::{Duration, Instant};
 
     const OPTIONS: ResizeOptions = ResizeOptions {
         max_width: 10,
@@ -174,6 +181,24 @@ mod tests {
             after_cancel();
         }
         unreachable!()
+    }
+
+    #[test]
+    fn memory_is_returned_after_a_decode_error() {
+        let mut data = png(20);
+        // The header is good and the pixels are damaged.
+        let pixels = data.windows(4).position(|w| w == b"IDAT").unwrap();
+        data.truncate(pixels + 8);
+        let result = resize_data(&data, &OPTIONS, &|| false);
+        assert!(matches!(result, Err(ImageError::Decode { .. })));
+
+        // Other tests can use the budget at this moment. Only look at it: a
+        // reservation here would make them wait, and they count their checks.
+        let start = Instant::now();
+        while MEMORY.reserved() != 0 {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
     }
 
     #[test]

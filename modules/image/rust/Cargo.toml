@@ -18,6 +18,9 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 fast_image_resize = { version = "6.2.0", features = ["image"] }
 # The JPEG library of `image`, used directly for its strict mode.
 zune-jpeg = "0.5.19"
+# The PNG library of `image`, used directly to skip text and to limit metadata.
+png = "0.18.1"
+libc = "0.2"
 
 [dev-dependencies]
 futures-executor = "0.3"

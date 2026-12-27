@@ -18,7 +18,11 @@ const CANCEL_INTERVAL: Duration = Duration::from_millis(20);
 /// Jobs reserve memory in the order in which they ask for it, so small images
 /// cannot keep a large one waiting forever.
 ///
-/// A waiting job blocks its thread. This cannot deadlock while two rules hold:
+/// The budget covers a job from its header to its result. It does not cover the
+/// `data` of calls that wait, or results that JavaScript did not take yet.
+///
+/// A waiting job blocks its thread, so it can delay other work in this module,
+/// also work that needs little memory. This cannot deadlock while two rules hold:
 /// a job reserves one time only, and it does not wait for other work of the
 /// thread pool while it holds a reservation. A nested rayon call breaks the
 /// second rule: the thread can start another job in the middle of the first,
@@ -92,6 +96,11 @@ impl MemoryBudget {
         result
     }
 
+    #[cfg(test)]
+    pub fn reserved(&self) -> u64 {
+        self.lock().reserved
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -137,7 +146,7 @@ mod tests {
             }
         });
         assert!(peak.into_inner() <= 100);
-        assert_eq!(budget.lock().reserved, 0);
+        assert_eq!(budget.reserved(), 0);
     }
 
     #[test]
@@ -166,6 +175,17 @@ mod tests {
             drop(small);
             assert!(large.join().unwrap().is_ok());
         });
+    }
+
+    #[test]
+    fn memory_is_returned_after_a_panic() {
+        let budget = MemoryBudget::new(100);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _memory = budget.reserve(100, NEVER);
+            panic!("in a job");
+        }));
+        assert!(outcome.is_err());
+        assert_eq!(budget.reserved(), 0);
     }
 
     #[test]

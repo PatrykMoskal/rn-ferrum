@@ -1,9 +1,9 @@
 //! Reads the file names that JavaScript gives and writes output files.
 
 use crate::ImageError;
-use std::fs::Permissions;
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use tempfile::Builder;
 use url::Url;
@@ -43,8 +43,29 @@ fn url_scheme(input: &str) -> Option<&str> {
     is_scheme.then_some(scheme)
 }
 
+/// Opens an input file. The open of a FIFO would wait for a writer, and block a
+/// thread of the pool for ever.
+pub fn open_regular_file(path: &Path) -> Result<File, ImageError> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK) // no effect on a regular file
+        .open(path)?;
+    let kind = file.metadata()?.file_type();
+    if kind.is_file() {
+        return Ok(file);
+    }
+    let reason = if kind.is_dir() {
+        "the input is a directory"
+    } else {
+        "the input is not a regular file"
+    };
+    Err(ImageError::Io {
+        reason: reason.to_owned(),
+    })
+}
+
 /// Writes the whole file or nothing. An existing file is replaced and keeps its
-/// permissions.
+/// permissions. A symbolic link is replaced too, not the file it points to.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), ImageError> {
     // The temporary file must be on the same file system as the target.
     let directory = match path.parent() {
