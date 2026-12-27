@@ -250,6 +250,27 @@ mod tests {
         assert_all_workers_alive();
     }
 
+    /// The pool must not drop the payload outside its protection.
+    #[test]
+    fn panic_in_drop_of_an_unreceived_panic_payload_is_contained() {
+        let _pool = exclusive_pool();
+        let (started_tx, started_rx) = channel();
+        let (finish_tx, finish_rx) = channel();
+        let (dropped_tx, dropped_rx) = channel();
+        {
+            let future = pin!(run(move |_| {
+                started_tx.send(()).unwrap();
+                finish_rx.recv_timeout(TIMEOUT).unwrap();
+                std::panic::panic_any(PanicOnDrop(dropped_tx));
+            }));
+            start(future);
+            started_rx.recv_timeout(TIMEOUT).unwrap();
+        } // The future is dropped here, so nobody receives the panic.
+        finish_tx.send(()).unwrap();
+        assert_eq!(dropped_rx.recv_timeout(TIMEOUT), Ok(()));
+        assert_all_workers_alive();
+    }
+
     fn assert_all_workers_alive() {
         let (blockers, release) = occupy_all_workers();
         release.wait();
