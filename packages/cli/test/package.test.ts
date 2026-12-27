@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Platform } from "../dist/machine.js";
@@ -8,17 +16,27 @@ import { checkPackage, recordBuild } from "../dist/package.js";
 import { cli, directory, writeFiles } from "./support.ts";
 
 const lib = "rust/src/lib.rs";
-const iosBinary = "ios/my_module.xcframework/ios-arm64/my_module.framework/my_module";
+const iosFile = (path: string) => `ios/my_module.xcframework/${path}`;
+const iosBinary = iosFile("ios-arm64/my_module.framework/my_module");
+const iosFiles = [
+  iosFile("Info.plist"),
+  iosBinary,
+  iosFile("ios-arm64/my_module.framework/Info.plist"),
+  iosFile("ios-arm64-simulator/my_module.framework/my_module"),
+  iosFile("ios-arm64-simulator/my_module.framework/Info.plist"),
+];
 const androidBinary = (abi: string) => `android/src/main/jniLibs/${abi}/libmy_module.so`;
 
 const cargo = (name: string, more = "") =>
   `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${more}`;
 
+const cdylib = '[lib]\ncrate-type = ["lib", "cdylib"]\n[workspace]\n[dependencies]\n';
+
 /** A module that was not built yet. It uses the crate `helper` in the directory beside it. */
 function newModule(t: TestContext): string {
   const root = directory(t);
-  const cdylib = '[lib]\ncrate-type = ["lib", "cdylib"]\n[workspace]\n[dependencies]\n';
   writeFiles(root, {
+    "my-module/package.json": '{ "name": "my-module", "version": "0.1.0" }',
     "my-module/rust/Cargo.toml": cargo("my_module", `${cdylib}helper = { path = "../../helper" }\n`),
     "my-module/rust/src/lib.rs": "/// Adds.\npub fn add() {}\n",
     "my-module/ubrn.config.yaml": "rust:\n  directory: rust\n",
@@ -32,8 +50,16 @@ function newModule(t: TestContext): string {
  * What `ubrn build jsi2 <platform> --and-generate` does, for the check: it
  * writes the bindings and binaries that belong to the sources.
  */
-function build(module: string, platform: Platform, change = ""): void {
-  const outputs = platform === "ios" ? [iosBinary] : ["arm64-v8a", "x86_64"].map(androidBinary);
+function buildCommand(platform: Platform, change = ""): string[] {
+  const outputs =
+    platform === "ios"
+      ? [...iosFiles, "MyModule.podspec"]
+      : [
+          ...["arm64-v8a", "x86_64"].map(androidBinary),
+          "android/build.gradle",
+          "android/src/main/AndroidManifest.xml",
+          "android/src/main/java/com/mymodule/MyModulePackage.java",
+        ];
   const script = `
     const fs = require("node:fs");
     const { dirname } = require("node:path");
@@ -43,14 +69,17 @@ function build(module: string, platform: Platform, change = ""): void {
       fs.writeFileSync(path, text);
     };
     write("src/index.tsx", "");
+    write("src/generated/index.ts", "");
     write("src/generated/my_module.ts", "bindings of " + source);
-    write("rust/Cargo.lock", "written by the first build");
     write("rust/target/CACHEDIR.TAG", "");
     write("rust/target/output", String(Math.random()));
     for (const path of ${JSON.stringify(outputs)}) write(path, "binary of " + source);
     ${change}`;
-  recordBuild(module, platform, [process.execPath, "-e", script]);
+  return [process.execPath, "-e", script];
 }
+
+const build = (module: string, platform: Platform, change?: string) =>
+  recordBuild(module, platform, buildCommand(platform, change));
 
 function builtModule(t: TestContext): string {
   const module = newModule(t);
@@ -60,16 +89,26 @@ function builtModule(t: TestContext): string {
   return module;
 }
 
-const edit = (module: string, path: string, text: string) =>
-  writeFileSync(join(module, path), text);
+const edit = (module: string, path: string, text: string) => writeFiles(module, { [path]: text });
+
+/** The first problem, or an empty string. */
+const stale = (module: string) => checkPackage(module)[0] ?? "";
 
 test("a module that was not built names each missing part", (t) => {
   const problems = checkPackage(newModule(t));
   assert.deepEqual(problems, [
     "src/index.tsx is missing. Run the scripts build:ios and build:android.",
-    `${iosBinary} is missing. Run the script build:ios.`,
-    `${androidBinary("arm64-v8a")} is missing. Run the script build:android.`,
-    `${androidBinary("x86_64")} is missing. Run the script build:android.`,
+    "src/generated/*.ts is missing. Run the scripts build:ios and build:android.",
+    ...[...iosFiles, "*.podspec"]
+      .map((path) => path.replace("arm64-simulator", "*-simulator"))
+      .map((path) => `${path} is missing. Run the script build:ios.`),
+    ...[
+      androidBinary("arm64-v8a"),
+      androidBinary("x86_64"),
+      "android/build.gradle",
+      "android/src/main/AndroidManifest.xml",
+      "android/src/main/java/**/*Package.java",
+    ].map((path) => `${path} is missing. Run the script build:android.`),
   ]);
 });
 
@@ -122,26 +161,164 @@ test("new file times and a new location are not stale", (t) => {
 
 test("new, removed and local dependency files are stale", (t) => {
   const module = builtModule(t);
-  const stale = () => checkPackage(module)[0] ?? "";
 
   edit(module, "rust/src/new.rs", "");
-  assert.match(stale(), /rust\/src\/new\.rs/);
+  assert.match(stale(module), /rust\/src\/new\.rs/);
   renameSync(join(module, "rust/src/new.rs"), join(module, "new.rs"));
-  assert.equal(stale(), "");
-
-  renameSync(join(module, "rust/Cargo.lock"), join(module, "Cargo.lock"));
-  assert.match(stale(), /rust\/Cargo\.lock/);
-  renameSync(join(module, "Cargo.lock"), join(module, "rust/Cargo.lock"));
+  assert.equal(stale(module), "");
 
   edit(module, "../helper/src/lib.rs", "// changed");
-  assert.match(stale(), /\.\.\/helper\/src\/lib\.rs/);
+  assert.match(stale(module), /\.\.\/helper\/src\/lib\.rs/);
+});
+
+test("a changed or missing Cargo.lock", (t) => {
+  const module = builtModule(t);
+  const lock = join(module, "rust/Cargo.lock");
+  writeFileSync(lock, `${readFileSync(lock, "utf8")}\n# changed\n`);
+  assert.match(stale(module), /rust\/Cargo\.lock/);
+
+  renameSync(lock, join(module, "Cargo.lock"));
+  assert.match(stale(module), /Cargo\.lock.*Run the scripts build:ios and build:android/s);
+  assert.ok(!existsSync(lock));
+});
+
+test("the workspace of a dependency: its Cargo.toml counts, its Cargo.lock does not", (t) => {
+  const module = newModule(t);
+  writeFiles(module, {
+    "../helper/Cargo.toml": '[workspace]\nmembers = ["inner"]\n[workspace.package]\nedition = "2021"\n',
+    "../helper/Cargo.lock": "",
+    "../helper/inner/Cargo.toml": '[package]\nname = "helper"\nversion = "0.1.0"\nedition.workspace = true\n',
+    "../helper/inner/src/lib.rs": "",
+    "../helper/inner/Cargo.lock": "",
+    "rust/Cargo.toml": cargo("my_module", `${cdylib}helper = { path = "../../helper/inner" }\n`),
+  });
+  build(module, "ios");
+  build(module, "android");
+  edit(module, "../helper/Cargo.lock", "changed");
+  edit(module, "../helper/inner/Cargo.lock", "changed");
+  assert.equal(stale(module), "");
+
+  const manifest = '[workspace]\nmembers = ["inner"]\n[workspace.package]\nedition = "2024"\n';
+  edit(module, "../helper/Cargo.toml", manifest);
+  assert.match(stale(module), /build: \.\.\/helper\/Cargo\.toml\./);
+});
+
+test("a module inside the crate that it uses", (t) => {
+  const root = directory(t);
+  const module = join(root, "bindings/my-module");
+  writeFiles(root, {
+    "Cargo.toml": cargo("core1"),
+    "src/lib.rs": "",
+    "bindings/my-module/package.json": '{ "name": "my-module", "version": "0.1.0" }',
+    "bindings/my-module/ubrn.config.yaml": "",
+    "bindings/my-module/rust/Cargo.toml": cargo(
+      "my_module",
+      `${cdylib}core1 = { path = "../../.." }\n`,
+    ),
+    "bindings/my-module/rust/src/lib.rs": "",
+  });
+  build(module, "ios");
+  build(module, "android");
+  build(module, "ios");
+  assert.deepEqual(checkPackage(module), []);
+
+  // Files of the module that are not Rust sources, and another module.
+  edit(module, "src/other.ts", "");
+  edit(module, "README.md", "");
+  edit(root, "bindings/other/ubrn.config.yaml", "");
+  edit(root, "bindings/other/ios/binary", "");
+  assert.deepEqual(checkPackage(module), []);
+
+  edit(root, "src/lib.rs", "// changed");
+  assert.match(stale(module), /build: \.\.\/\.\.\/src\/lib\.rs\./);
+  build(module, "ios");
+  build(module, "android");
+  edit(module, "rust/src/lib.rs", "// changed");
+  assert.match(stale(module), /build: rust\/src\/lib\.rs\./);
+});
+
+test("a module in the same directory as the crate that it uses", (t) => {
+  const module = newModule(t);
+  writeFiles(module, {
+    "Cargo.toml": cargo("core1"),
+    "src/lib.rs": "",
+    "rust/Cargo.toml": cargo("my_module", `${cdylib}core1 = { path = ".." }\n`),
+  });
+  build(module, "ios");
+  build(module, "android");
+  assert.deepEqual(checkPackage(module), []);
+  edit(module, "src/lib.rs", "// changed");
+  assert.match(stale(module), /build: src\/lib\.rs\./);
+});
+
+test("a crate from [patch.crates-io]", (t) => {
+  const module = newModule(t);
+  writeFiles(module, {
+    "rust/Cargo.toml": cargo(
+      "my_module",
+      `${cdylib}patched = "1"\n[patch.crates-io]\npatched = { path = "../../patched" }\n`,
+    ),
+    "../patched/Cargo.toml": cargo("patched").replace("0.1.0", "1.0.0"),
+    "../patched/src/lib.rs": "",
+    // So that the test needs no network.
+    "rust/Cargo.lock":
+      'version = 4\n[[package]]\nname = "my_module"\nversion = "0.1.0"\ndependencies = ["patched"]\n' +
+      '[[package]]\nname = "patched"\nversion = "1.0.0"\n',
+  });
+  build(module, "ios");
+  build(module, "android");
+  edit(module, "../patched/src/lib.rs", "// changed");
+  assert.match(stale(module), /\.\.\/patched\/src\/lib\.rs/);
+});
+
+test("cargo config and toolchain files, up to the root of the repository", (t) => {
+  const module = newModule(t);
+  mkdirSync(join(module, "../.git"));
+  build(module, "ios");
+  build(module, "android");
+  for (const path of [
+    "rust/.cargo/config.toml",
+    ".cargo/config.toml",
+    ".cargo/config",
+    "../.cargo/config.toml",
+    "rust-toolchain.toml",
+    "../rust-toolchain",
+  ]) {
+    assert.equal(stale(module), "", path);
+    // `[alias]` is valid in a config. The toolchain is the active one.
+    const isConfig = path.includes("config");
+    edit(module, path, isConfig ? "[alias]\n" : `[toolchain]\ncomponents = ["cargo"]\n`);
+    assert.ok(stale(module).includes(`build: ${path}.`), `${path}: ${stale(module)}`);
+    renameSync(join(module, path), join(module, "../moved"));
+  }
+});
+
+test("the name and version in package.json count, the rest does not", (t) => {
+  const module = builtModule(t);
+  edit(module, "package.json", '{ "name": "my-module", "version": "0.1.0", "license": "MIT" }');
+  assert.equal(stale(module), "");
+  for (const manifest of [
+    '{ "name": "my-module", "version": "0.2.0" }',
+    '{ "name": "other", "version": "0.1.0" }',
+  ]) {
+    edit(module, "package.json", manifest);
+    assert.match(stale(module), /name and version in package\.json/);
+  }
 });
 
 test("build output, Finder files and files beside the framework do not count", (t) => {
   const module = builtModule(t);
   edit(module, "rust/target/output", "changed");
+  edit(module, "../helper/target/output", "from a build of the helper alone");
   edit(module, "rust/src/.DS_Store", "");
   edit(module, "ios/notes.txt", "");
+  assert.deepEqual(checkPackage(module), []);
+
+  // A target directory without the tag of cargo.
+  edit(module, "rust/.cargo/config.toml", '[build]\ntarget-dir = "out"\n');
+  build(module, "ios");
+  build(module, "android");
+  edit(module, "rust/out/output", "");
   assert.deepEqual(checkPackage(module), []);
 });
 
@@ -162,17 +339,51 @@ test("binaries without a record", (t) => {
   assert.match(checkPackage(module)[0]!, /^ferrum has no record of the last iOS build\. Run/);
 });
 
-test("a failed build leaves no record", (t) => {
+test("a failed build keeps the working output and its record", (t) => {
   const module = builtModule(t);
-  assert.throws(() => build(module, "ios", "process.exit(1)"));
-  assert.match(checkPackage(module)[0]!, /no record of the last iOS build/);
+  assert.throws(() => recordBuild(module, "ios", [process.execPath, "-e", "process.exit(1)"]));
+  assert.deepEqual(checkPackage(module), []);
 });
 
 test("a source that changes during the build", (t) => {
   const module = builtModule(t);
   const change = `write("${lib}", "// newer");`;
   assert.throws(() => build(module, "ios", change), /rust\/src\/lib\.rs changed during the build/);
-  assert.match(checkPackage(module)[0]!, /no record of the last iOS build/);
+  assert.match(stale(module), /iOS build: rust\/src\/lib\.rs/);
+});
+
+test("a command that does not write each output is not a build", (t) => {
+  const module = builtModule(t);
+  edit(module, lib, "// newer");
+
+  const nothing = [process.execPath, "-e", ""];
+  assert.throws(() => recordBuild(module, "ios", nothing), /did not write ios\/my_module/);
+  assert.throws(() => recordBuild(module, "android", nothing), /did not write android\/src\/main/);
+  // All but one file.
+  for (const path of [iosFiles[3]!, "src/generated/index.ts"]) {
+    const keep = buildCommand("ios").at(-1)!.replace("fs.writeFileSync(", `path !== "${path}" && fs.writeFileSync(`);
+    assert.throws(
+      () => recordBuild(module, "ios", [process.execPath, "-e", keep]),
+      (error: Error) => error.message.includes(`did not write ${path}.`),
+    );
+  }
+  assert.equal(checkPackage(module).length, 2);
+
+  // The same content, written again, is a new build.
+  build(module, "ios");
+  build(module, "ios");
+  assert.equal(checkPackage(module).length, 1);
+});
+
+test("options that skip a part of the build", (t) => {
+  const module = newModule(t);
+  for (const option of ["--no-cargo", "--no-jniLibs", "--no-xcodebuild", "--no-xcframework"]) {
+    assert.throws(
+      () => recordBuild(module, "ios", [...buildCommand("ios"), "--", option]),
+      (error: Error) => error.message.startsWith(`${option} skips a part of the build`),
+    );
+  }
+  assert.ok(!existsSync(join(module, "src")));
 });
 
 test("ferrum record-build and check-package", (t) => {
@@ -182,14 +393,17 @@ test("ferrum record-build and check-package", (t) => {
 
   const check = ferrum("check-package");
   assert.equal(check.status, 1);
-  assert.match(check.stderr, /^src\/index\.tsx is missing.*\n.*my_module is missing/);
+  assert.match(check.stderr, /^src\/index\.tsx is missing.*\n[^]*my_module is missing/);
 
-  // The options belong to the build command.
-  const print = [process.execPath, "-p", "process.argv[1]", "--", "--help"];
-  const record = ferrum("record-build", "ios", ...print);
+  // `--help` after the platform belongs to the build command.
+  const [node, ...rest] = buildCommand("ios", "console.log(process.argv[1]);");
+  const record = ferrum("record-build", "ios", node!, ...rest, "--", "--help");
   assert.equal(record.status, 0, record.stderr);
   assert.equal(record.stdout, "--help\n");
   assert.ok(existsSync(join(module, ".ferrum/builds/ios.json")));
+  const help = ferrum("record-build", "--help");
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /^Usage/);
 
   for (const args of [[], ["web", "true"], ["ios"]]) {
     const { status, stderr } = ferrum("record-build", ...args);

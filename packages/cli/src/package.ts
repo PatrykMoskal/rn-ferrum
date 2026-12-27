@@ -1,24 +1,25 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { libraryName, readCrate } from "./cargo.ts";
+import { changedFiles, hashFiles, hashSources, type Hashes } from "./hashes.ts";
 import type { Platform } from "./machine.ts";
 
 // How the check finds stale output
 //
-// `ferrum record-build` runs a build and then writes the hashes of the Rust
-// sources, the bindings and the binaries to .ferrum/builds/<platform>.json.
+// `ferrum record-build` runs a build and then writes the hashes of the sources,
+// the bindings and the binaries to .ferrum/builds/<platform>.json.
 // `ferrum check-package` compares the files with both records. So the bindings
 // and the binaries of both platforms come from the sources that are here now.
+// hashes.ts lists the sources, and what the check cannot see.
 //
 // Hashes, not file times: Git and copies change the times. The record is not in
 // Git, because the binaries are not: a clone has neither, and the check says
@@ -27,117 +28,160 @@ import type { Platform } from "./machine.ts";
 // the checksums in the bindings and in the binary differ.
 
 const labels = { ios: "iOS", android: "Android" };
-const abis = ["arm64-v8a", "x86_64"];
 const bindings = "src/generated";
 
-/** The hash of each file. The keys are paths relative to the module. */
-type Hashes = Record<string, string>;
+/** What both builds write. `*` is any text in a name, and `**` any directories. */
+const sharedFiles = ["src/index.tsx", `${bindings}/*.ts`];
+
+function platformFiles(library: string, platform: Platform): string[] {
+  if (platform === "android") {
+    return [
+      ...["arm64-v8a", "x86_64"].map((abi) => `android/src/main/jniLibs/${abi}/lib${library}.so`),
+      "android/build.gradle",
+      "android/src/main/AndroidManifest.xml",
+      "android/src/main/java/**/*Package.java",
+    ];
+  }
+  // The simulator is arm64 or x86_64, as the Mac that built it.
+  const frameworks = ["ios-arm64", "ios-*-simulator"].flatMap((slice) =>
+    [library, "Info.plist"].map((file) => `${slice}/${library}.framework/${file}`),
+  );
+  return [
+    ...["Info.plist", ...frameworks].map((file) => `ios/${library}.xcframework/${file}`),
+    "*.podspec",
+  ];
+}
+
+/** The bindings and the binaries: the output that depends on the Rust code. */
+function codeOutput(library: string, platform: Platform): string[] {
+  const binaries = platform === "ios" ? `ios/${library}.xcframework` : "android/src/main/jniLibs";
+  return [binaries, bindings];
+}
+
+/** Options of ubrn that leave old output in place. */
+const partialBuild = ["--no-cargo", "--no-jniLibs", "--no-xcodebuild", "--no-xcframework"];
 
 /** Runs the build command for a platform in the module and records what it built. */
 export function recordBuild(moduleDir: string, platform: Platform, command: string[]): void {
-  const root = resolve(moduleDir);
+  const option = command.find((arg) => partialBuild.includes(arg));
+  if (option) {
+    throw new Error(
+      `${option} skips a part of the build, so ferrum cannot record the build. ` +
+        "Remove the option, or run ubrn without ferrum record-build.",
+    );
+  }
+  const root = realpathSync(moduleDir);
   const library = libraryName(readCrate(join(root, "rust")));
-  const record = recordPath(root, platform);
-  rmSync(record, { force: true });
+  const readOutput = () => hashFiles(root, codeOutput(library, platform));
 
-  const before = hashSources(root);
+  const before = hashSources(root, true);
+  const oldOutput = new Map(Object.keys(readOutput()).map((path) => [path, version(root, path)]));
   const [program, ...args] = command;
+  // If this fails, the old record stays. It still fits output that did not change.
   execFileSync(program!, args, { cwd: root, stdio: "inherit" });
-  const sources = hashSources(root);
+
+  const sources = hashSources(root, true);
   // cargo itself can write Cargo.lock.
   const edited = changedFiles(before, sources).filter((path) => basename(path) !== "Cargo.lock");
   if (edited.length > 0) {
-    throw new Error(`${edited.join(", ")} changed during the build. Run the build again.`);
+    throw new Error(`${shortList(edited)} changed during the build. Run the build again.`);
   }
 
+  // Old binaries must not get a new record. ubrn writes each of these files in
+  // each build. The packaging files only have to exist: `excludeFiles` in
+  // ubrn.config.yaml keeps an own version of them, and they contain no Rust code.
+  const output = readOutput();
+  const notWritten = [
+    ...missingFiles(root, [...platformFiles(library, platform), ...sharedFiles]),
+    ...Object.keys(output).filter((path) => oldOutput.get(path) === version(root, path)),
+  ];
+  if (notWritten.length > 0) {
+    throw new Error(
+      `The build command did not write ${shortList(notWritten)}. ferrum did not record the build. ` +
+        "If the module does not need an old file any more, delete it.",
+    );
+  }
+
+  const record = recordPath(root, platform);
   mkdirSync(dirname(record), { recursive: true });
-  const hashes = { ...sources, ...hashOutput(root, library, platform) };
-  writeFileSync(record, `${JSON.stringify(hashes, null, 2)}\n`);
+  writeFileSync(record, `${JSON.stringify({ ...sources, ...output }, null, 2)}\n`);
+}
+
+/**
+ * Differs after each write of the file, also of the same content. Not mtime: a
+ * copy can keep the mtime of its source, but no program can set the ctime.
+ */
+function version(root: string, path: string): string {
+  const { ino, ctimeNs } = statSync(join(root, path), { bigint: true });
+  return `${ino} ${ctimeNs}`;
 }
 
 /** The reasons why the module must not be packed. */
 export function checkPackage(moduleDir: string): string[] {
-  const root = resolve(moduleDir);
+  const root = realpathSync(moduleDir);
   const library = libraryName(readCrate(join(root, "rust")));
-  const sources = hashSources(root);
+  const bothScripts = "Run the scripts build:ios and build:android.";
 
-  const checkPlatform = (platform: Platform): string[] => {
-    const run = `Run the script build:${platform}.`;
-    const missing = requiredFiles(library, platform).filter((path) => !existsSync(join(root, path)));
-    if (missing.length > 0) return missing.map((path) => `${path} is missing. ${run}`);
+  const problems = missingFiles(root, sharedFiles).map(
+    (path) => `${path} is missing. ${bothScripts}`,
+  );
+  const complete = (["ios", "android"] as const).filter((platform) => {
+    const missing = missingFiles(root, platformFiles(library, platform));
+    problems.push(...missing.map((path) => `${path} is missing. ${runScript(platform)}`));
+    return missing.length === 0;
+  });
+  if (complete.length === 0) return problems;
 
-    const record = recordPath(root, platform);
-    if (!existsSync(record)) {
-      return [`ferrum has no record of the last ${labels[platform]} build. ${run}`];
-    }
-    const recorded: Hashes = JSON.parse(readFileSync(record, "utf8"));
-    const changed = changedFiles(recorded, { ...sources, ...hashOutput(root, library, platform) });
-    if (changed.length === 0) return [];
-    const more = changed.length > 3 ? ` and ${changed.length - 3} more` : "";
-    const files = changed.slice(0, 3).join(", ") + more;
-    return [`Changed since the last ${labels[platform]} build: ${files}. ${run}`];
-  };
-
-  const entry = "src/index.tsx";
-  return [
-    ...(existsSync(join(root, entry))
-      ? []
-      : [`${entry} is missing. Run the scripts build:ios and build:android.`]),
-    ...checkPlatform("ios"),
-    ...checkPlatform("android"),
-  ];
-}
-
-function recordPath(root: string, platform: Platform): string {
-  return join(root, ".ferrum", "builds", `${platform}.json`);
-}
-
-function requiredFiles(library: string, platform: Platform): string[] {
-  return platform === "ios"
-    ? [`ios/${library}.xcframework/ios-arm64/${library}.framework/${library}`]
-    : abis.map((abi) => `android/src/main/jniLibs/${abi}/lib${library}.so`);
-}
-
-/** The files that a build for the platform writes and the package contains. */
-function hashOutput(root: string, library: string, platform: Platform): Hashes {
-  const binaries = platform === "ios" ? `ios/${library}.xcframework` : "android/src/main/jniLibs";
-  return hashFiles(root, [bindings, binaries]);
-}
-
-/** The Rust crate, the crates that it uses by path, and the files of their workspace. */
-function hashSources(root: string): Hashes {
-  const crateDirs = new Set([join(root, "rust")]);
-  const workspaceFiles = new Set<string>();
-  // The set grows in the loop, which also visits the new entries.
-  for (const crateDir of crateDirs) {
-    const { package: { dependencies }, workspaceDir } = readCrate(crateDir);
-    for (const { path } of dependencies) if (path) crateDirs.add(resolve(path));
-    workspaceFiles.add(join(workspaceDir, "Cargo.toml")).add(join(workspaceDir, "Cargo.lock"));
+  let sources: Hashes;
+  try {
+    sources = hashSources(root, false);
+  } catch (error) {
+    // For example, Cargo.lock is missing or does not fit Cargo.toml.
+    return [...problems, `${(error as Error).message}\n${bothScripts}`];
   }
-  return hashFiles(root, ["ubrn.config.yaml", ...crateDirs, ...workspaceFiles]);
+  for (const platform of complete) {
+    const output = hashFiles(root, codeOutput(library, platform));
+    const problem = recordProblem(root, platform, { ...sources, ...output });
+    if (problem) problems.push(`${problem} ${runScript(platform)}`);
+  }
+  return problems;
 }
 
-/** Hashes files and directories with all their files. Skips paths that do not exist. */
-function hashFiles(root: string, paths: string[]): Hashes {
-  const hashes: Hashes = {};
-  const visit = (path: string) => {
-    const stat = statSync(path, { throwIfNoEntry: false });
-    if (stat?.isFile()) {
-      hashes[relative(root, path)] = createHash("sha256").update(readFileSync(path)).digest("hex");
-    } else if (stat?.isDirectory()) {
-      const names = readdirSync(path);
-      // cargo puts this file in each target directory.
-      if (names.includes("CACHEDIR.TAG")) return;
-      for (const name of names) if (!ignored.has(name)) visit(join(path, name));
-    }
-  };
-  for (const path of paths) visit(resolve(root, path));
-  return hashes;
+function recordProblem(root: string, platform: Platform, current: Hashes): string | null {
+  const record = recordPath(root, platform);
+  if (!existsSync(record)) return `ferrum has no record of the last ${labels[platform]} build.`;
+  const changed = changedFiles(JSON.parse(readFileSync(record, "utf8")), current);
+  if (changed.length === 0) return null;
+  return `Changed since the last ${labels[platform]} build: ${shortList(changed)}.`;
 }
 
-const ignored = new Set([".DS_Store", ".git", "node_modules"]);
+const runScript = (platform: Platform) => `Run the script build:${platform}.`;
 
-function changedFiles(before: Hashes, after: Hashes): string[] {
-  const paths = new Set([...Object.keys(before), ...Object.keys(after)]);
-  return [...paths].filter((path) => before[path] !== after[path]).sort();
+const recordPath = (root: string, platform: Platform) =>
+  join(root, ".ferrum", "builds", `${platform}.json`);
+
+function shortList(paths: string[]): string {
+  const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
+  return paths.slice(0, 3).join(", ") + more;
+}
+
+/** The patterns that no file matches. */
+function missingFiles(root: string, patterns: string[]): string[] {
+  return patterns.filter((pattern) => !hasFile(root, pattern.split("/")));
+}
+
+// `globSync` of Node 22 prints a warning, because it is experimental there.
+function hasFile(path: string, [name, ...rest]: string[]): boolean {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  if (name === undefined) return stat?.isFile() ?? false;
+  if (!stat?.isDirectory()) return false;
+  if (name === "**") {
+    const inside = readdirSync(path).some((child) => hasFile(join(path, child), [name, ...rest]));
+    return inside || hasFile(path, rest);
+  }
+  if (!name.includes("*")) return hasFile(join(path, name), rest);
+  const [start, end] = name.split("*") as [string, string];
+  return readdirSync(path).some(
+    (child) => child.startsWith(start) && child.endsWith(end) && hasFile(join(path, child), rest),
+  );
 }
