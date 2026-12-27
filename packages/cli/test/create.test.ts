@@ -1,28 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import {
+import { execFileSync, spawnSync } from "node:child_process";
+import fs, {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { test } from "node:test";
 import { createModule } from "../dist/create.js";
+import { cli, directory, repo, writeFiles } from "./support.ts";
 
-const repo = fileURLToPath(new URL("../../..", import.meta.url));
-
-/** A new directory that is removed after the test. */
-function directory(t: TestContext): string {
-  const path = mkdtempSync(join(tmpdir(), "ferrum-create-"));
-  t.after(() => rmSync(path, { recursive: true, force: true }));
-  return path;
-}
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 function filesIn(path: string): string[] {
   return readdirSync(path, { recursive: true, withFileTypes: true })
@@ -41,11 +32,12 @@ test("replaces all placeholders", (t) => {
   }
   const cargo = readFileSync(join(module, "rust", "Cargo.toml"), "utf8");
   assert.match(cargo, /^name = "my_module"$/m);
-  assert.match(cargo, /^rn-ferrum = "0\.1"$/m);
+  // Exactly the version of this CLI: the two are released together.
+  assert.ok(cargo.includes(`\nrn-ferrum = "=${version}"\n`), cargo);
   const manifest = JSON.parse(readFileSync(join(module, "package.json"), "utf8"));
   assert.equal(manifest.name, "my-module");
   assert.equal(manifest.repository.url, "git+https://github.com/OWNER/my-module.git");
-  assert.equal(manifest.devDependencies["rn-ferrum"], "^0.1.0");
+  assert.equal(manifest.devDependencies["rn-ferrum"], version);
 });
 
 test("writes .gitignore", (t) => {
@@ -60,38 +52,71 @@ test("writes .gitignore", (t) => {
     "*.xcframework",
     "jniLibs/",
     "android/build/",
+    "android/.cxx/",
+    "android/.gradle/",
+    "*.tgz",
   ]) {
     assert.ok(ignored.includes(entry), entry);
   }
   assert.ok(!existsSync(join(module, "_gitignore")));
 });
 
-test("rejects invalid names", (t) => {
+test("rejects names that do not work, with the reason", (t) => {
   const root = directory(t);
   const parentDir = join(root, "parent");
   mkdirSync(parentDir);
+  const names: [RegExp, string][] = [
+    [/lowercase letters/, "My-Module 1abc a_b ../x a--b a- @me/x"],
+    [/Rust/, "core std alloc test fn gen"],
+    [/JavaScript/, "delete function export"],
+    // The hyphens are not in the name of the Java package.
+    [/Java /, "int package interface inter-face final-ly"],
+    [/depends on/, "uniffi thiserror rn-ferrum react typescript tsx uniffi-bindgen-react-native"],
+    [/index\.ts/, "index initialized"],
+    [/react-native/, "react-native react-native-image"],
+    [/system library/, "log z c m android dl egl glesv2 camera2ndk binder-ndk"],
+    [/React Native|Expo/, "expo yoga jsi hermes fbjni"],
+  ];
 
-  for (const name of [
-    "My-Module",
-    "1abc",
-    "a b",
-    "../x",
-    "a--b",
-    "core",
-    "std",
-    "alloc",
-    "test",
-    "fn",
-    "gen",
-    // The module depends on crates with these names.
-    "rn-ferrum",
-    "uniffi",
-    "thiserror",
-  ]) {
-    assert.throws(() => createModule({ name, parentDir }), /name/, name);
+  for (const [reason, list] of names) {
+    for (const name of list.split(" ")) {
+      assert.throws(
+        () => createModule({ name, parentDir }),
+        (error: Error) => reason.test(error.message) && error.message.includes(`"${name}"`),
+        `${name}: ${reason}`,
+      );
+    }
   }
   assert.deepEqual(readdirSync(root), ["parent"]);
   assert.deepEqual(readdirSync(parentDir), []);
+});
+
+test("accepts names that only look like the others", (t) => {
+  const parentDir = directory(t);
+  for (const name of ["image", "log-reader", "my-react", "expo-image", "interfaces", "a1-2b"]) {
+    createModule({ name, parentDir });
+  }
+});
+
+test("a failure removes only the new directory", (t) => {
+  const parentDir = directory(t);
+  writeFileSync(join(parentDir, "mine"), "");
+  let calls = 0;
+  const original = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof original>) => {
+    if (++calls === 3) throw new Error("no space left");
+    original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  assert.throws(() => createModule({ name: "my-module", parentDir }), /no space left/);
+
+  assert.equal(calls, 3);
+  assert.deepEqual(readdirSync(parentDir), ["mine"]);
 });
 
 test("does not write to an existing directory", (t) => {
@@ -116,6 +141,61 @@ test("a wrong --local path creates nothing", (t) => {
   assert.deepEqual(readdirSync(parentDir), []);
 });
 
+const ferrum = (cwd: string, ...args: string[]) =>
+  spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+
+test("ferrum create without --local names no local directory", (t) => {
+  const parentDir = directory(t);
+  const { status, stdout } = ferrum(parentDir, "create", "my-module");
+  assert.equal(status, 0);
+  assert.equal(stdout, "Created my-module. Read its README.md.\n");
+});
+
+test("ferrum create --local says what to change before sharing", (t) => {
+  const parentDir = directory(t);
+  const { status, stdout } = ferrum(parentDir, "create", "my-module", "--local", repo);
+  assert.equal(status, 0);
+  assert.match(stdout, /refers to a directory on this computer/);
+  assert.ok(stdout.includes(`"rn-ferrum": "${version}"`), stdout);
+  assert.ok(stdout.includes(`rn-ferrum = "=${version}"`), stdout);
+});
+
+test("help and version", (t) => {
+  const cwd = directory(t);
+  for (const args of [["--help"], ["-h"], ["create", "--help"], ["doctor", "--help"]]) {
+    const { status, stdout, stderr } = ferrum(cwd, ...args);
+    assert.equal(status, 0, args.join(" "));
+    assert.match(stdout, /^Usage: ferrum create/);
+    assert.equal(stderr, "");
+  }
+  const { status, stdout } = ferrum(cwd, "--version");
+  assert.equal(status, 0);
+  assert.equal(stdout, `${version}\n`);
+});
+
+test("wrong arguments give the usage and exit code 1", (t) => {
+  const cwd = directory(t);
+  for (const args of [[], ["toString"], ["create"], ["create", "a", "b"]]) {
+    const { status, stderr } = ferrum(cwd, ...args);
+    assert.equal(status, 1, args.join(" "));
+    assert.match(stderr, /^Usage: ferrum create/);
+  }
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
+test("cargo accepts a module inside another workspace", (t) => {
+  const parentDir = directory(t);
+  writeFiles(parentDir, {
+    "Cargo.toml": '[workspace]\nresolver = "2"\nmembers = ["app"]\n',
+    "app/Cargo.toml": '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
+    "app/src/lib.rs": "",
+  });
+  const module = createModule({ name: "my-module", parentDir });
+
+  const args = ["metadata", "--no-deps", "--format-version", "1"];
+  execFileSync("cargo", args, { cwd: join(module, "rust"), stdio: "pipe" });
+});
+
 test("new module passes its own tests", (t) => {
   // The space checks that the paths to the repository are quoted.
   const parentDir = join(directory(t), "new modules");
@@ -123,11 +203,14 @@ test("new module passes its own tests", (t) => {
   const module = createModule({ name: "my-module", parentDir, localRepo: repo });
   // With this variable, the inner test runner reports to this one and exits with 0.
   const { NODE_TEST_CONTEXT, ...env } = process.env;
-  const bun = (...args: string[]) =>
-    execFileSync("bun", args, { cwd: module, env, encoding: "utf8", stdio: "pipe" });
+  const run = (command: string, ...args: string[]) =>
+    spawnSync(command, args, { cwd: module, env, encoding: "utf8" });
 
-  bun("install");
-  const output = bun("run", "test");
+  assert.equal(run("bun", "install").status, 0);
+  const { stdout, stderr } = run("bun", "run", "test");
+  assert.match(stdout, /pass 3\b/, stderr);
 
-  assert.match(output, /pass 3\b/);
+  const pack = run("npm", "pack", "--dry-run");
+  assert.notEqual(pack.status, 0);
+  assert.match(pack.stderr, /src\/index\.tsx is missing/);
 });

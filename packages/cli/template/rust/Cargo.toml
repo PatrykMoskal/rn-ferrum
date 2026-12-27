@@ -2,6 +2,8 @@
 name = "{{crate}}"
 version = "0.1.0"
 edition = "2021"
+# The code generator needs this version too.
+rust-version = "1.88"
 
 [lib]
 crate-type = ["lib", "cdylib"]
@@ -10,3 +12,7 @@ crate-type = ["lib", "cdylib"]
 rn-ferrum = {{runtimeDependency}}
 uniffi = "=0.31"
 thiserror = "2"
+
+# The module is its own workspace, also inside the directory of another one.
+# To add it to that workspace, remove this line.
+[workspace]

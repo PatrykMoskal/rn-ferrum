@@ -1,29 +1,26 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { nameProblem } from "./names.ts";
 
 // Beside dist/, in the repository and in the installed package.
 const template = fileURLToPath(new URL("../template", import.meta.url));
 
-const namePattern = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-
-// Names that give a valid npm name but a crate that does not work.
-const rustNames = new Set(
-  (
-    "abstract alloc as async await become box break const continue core crate do dyn else " +
-    "enum extern false final fn for gen if impl in let loop macro match mod move mut " +
-    "override priv pub ref return self static std struct super test trait true try type " +
-    "typeof unsafe unsized use virtual where while yield"
-  ).split(" "),
-);
-
-// The crates that the template depends on. A module with one of these names does not build.
-const dependencyNames = new Set(["rn-ferrum", "uniffi", "thiserror"]);
+export const cliVersion: string = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
 
 /**
  * Writes a new module to `<parentDir>/<name>` and returns that directory.
  * `localRepo` is an rn-ferrum repository to depend on, in place of the
- * published packages.
+ * packages with the version of this CLI.
  */
 export function createModule(options: {
   name: string;
@@ -31,19 +28,11 @@ export function createModule(options: {
   localRepo?: string;
 }): string {
   const { name, parentDir, localRepo } = options;
-  const crate = name.replaceAll("-", "_");
-  if (!namePattern.test(name)) {
-    throw new Error(
-      `Invalid module name "${name}". Use lowercase letters, digits and single hyphens. ` +
-        "Start with a letter.",
-    );
-  }
-  if (rustNames.has(crate) || dependencyNames.has(name)) {
-    throw new Error(`The name "${name}" is reserved. Choose another name.`);
-  }
+  const problem = nameProblem(name, npmDependencies());
+  if (problem !== null) throw new Error(`The name "${name}" does not work. ${problem}`);
   const values: Record<string, string> = {
     name,
-    crate,
+    crate: name.replaceAll("-", "_"),
     ...dependencies(localRepo),
   };
 
@@ -55,6 +44,17 @@ export function createModule(options: {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     throw new Error(`${moduleDir} already exists.`);
   }
+  try {
+    copyTemplate(moduleDir, values);
+  } catch (error) {
+    rmSync(moduleDir, { recursive: true, force: true });
+    throw error;
+  }
+  return moduleDir;
+}
+
+/** Copies the template and replaces each `{{key}}` with its value. */
+function copyTemplate(moduleDir: string, values: Record<string, string>): void {
   for (const entry of readdirSync(template, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const source = join(entry.parentPath, entry.name);
@@ -68,13 +68,18 @@ export function createModule(options: {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, text);
   }
-  return moduleDir;
+}
+
+function npmDependencies(): string[] {
+  const manifest = JSON.parse(readFileSync(join(template, "package.json"), "utf8"));
+  return Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
 }
 
 /** The values for the dependencies on rn-ferrum, for Cargo.toml and package.json. */
 function dependencies(localRepo: string | undefined) {
   if (localRepo === undefined) {
-    return { runtimeDependency: '"0.1"', cliDependency: "^0.1.0" };
+    // Exact, because the crate and the CLI are released together.
+    return { runtimeDependency: `"=${cliVersion}"`, cliDependency: cliVersion };
   }
   const repo = resolve(localRepo);
   const crate = join(repo, "crates", "rn-ferrum");
