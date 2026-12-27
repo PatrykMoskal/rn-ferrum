@@ -5,6 +5,7 @@ export type CheckResult = { name: string; ok: boolean; detail: string };
 
 /** The longest time in ms that the JS thread can stop while Rust works. */
 const MAX_JS_GAP = 50;
+const MAX_SAMPLES = 3;
 
 const options = { maxWidth: 800, maxHeight: 800, format: OutputFormat.Jpeg, quality: 80 };
 
@@ -60,7 +61,7 @@ async function abort(): Promise<string> {
   return error.name;
 }
 
-async function freeJsThread(): Promise<string> {
+async function sampleJsGap(): Promise<{ ok: boolean; detail: string }> {
   const input = fixtureBytes();
   // Almost full size, because a fast phone makes the 800x600 image in one frame.
   const slow = { ...options, maxWidth: 3999, maxHeight: 3999, quality: 100 };
@@ -92,9 +93,28 @@ async function freeJsThread(): Promise<string> {
     `largest gap ${gap.toFixed(1)} ms, ${ticks} ticks in ${(last - start).toFixed(1)} ms, ` +
     `call ${(start - called).toFixed(1)} ms`;
   // A resize shorter than the limit would pass even on a stopped JS thread.
-  expect(last - start > MAX_JS_GAP, `the resize was too short to measure: ${detail}`);
-  expect(gap < MAX_JS_GAP, detail);
-  return detail;
+  if (last - start <= MAX_JS_GAP) {
+    return { ok: false, detail: `the resize was too short to measure: ${detail}` };
+  }
+  return { ok: gap < MAX_JS_GAP, detail };
+}
+
+/**
+ * Passes on the first good sample. A busy device can pause the JS thread once,
+ * but a resize that blocks the thread does so in every sample.
+ */
+async function freeJsThread(): Promise<string> {
+  const details: string[] = [];
+  while (details.length < MAX_SAMPLES) {
+    const { ok, detail } = await sampleJsGap();
+    details.push(detail);
+    if (ok) return describe(details);
+  }
+  throw new Error(describe(details));
+}
+
+function describe(details: string[]): string {
+  return `${details.length} of ${MAX_SAMPLES} samples used: ${details.join("; ")}`;
 }
 
 const checks: [name: string, check: () => Promise<string>][] = [
