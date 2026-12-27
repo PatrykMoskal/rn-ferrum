@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { crc32, deflateSync } from "node:zlib";
 import * as image from "../.ferrum/node/ferrum_image.ts";
 
@@ -17,18 +18,23 @@ function chunk(type: string, data: Buffer): Buffer {
   return out;
 }
 
-/** An 8-bit RGB gradient, returned in an ArrayBuffer of its own. */
-function png(width: number, height: number): ArrayBuffer {
+/**
+ * An RGB image, returned in an ArrayBuffer of its own: a gradient with 8 bits,
+ * or 16 bits and the Paeth filter, which is slow to decode.
+ */
+function png(width: number, height: number, bits: 8 | 16 = 8): ArrayBuffer {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header.set([8, 2], 8); // bit depth, color type RGB
+  header.set([bits, 2], 8); // bit depth, color type RGB
 
-  const stride = 1 + width * 3; // each row starts with its filter type, 0
+  const pixel = (bits / 8) * 3;
+  const stride = 1 + width * pixel; // each row starts with its filter type
   const rows = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
+    rows[y * stride] = bits === 16 ? 4 : 0;
     for (let x = 0; x < width; x++) {
-      rows.set([x & 255, y & 255, (x + y) & 255], y * stride + 1 + x * 3);
+      rows.set([x & 255, y & 255, (x + y) & 255], y * stride + 1 + x * pixel);
     }
   }
 
@@ -69,6 +75,20 @@ test("resizes a file", async () => {
   assert.equal(readFileSync(output).subarray(0, 2).toString("hex"), "ffd8");
 });
 
+test("a URL with another scheme rejects with an Io error", async () => {
+  await assert.rejects(
+    image.resizeImageFile("content://media/external/images/1", "out.jpg", options),
+    (e: unknown) => {
+      assert.ok(ImageError.Io.instanceOf(e));
+      assert.equal(
+        e.inner.reason,
+        "content:// is not supported, only paths and file:// URLs work",
+      );
+      return true;
+    },
+  );
+});
+
 test("negative width rejects", async () => {
   await assert.rejects(image.resizeImage(png(4, 4), { ...options, maxWidth: -1 }), invalidOptions);
 });
@@ -93,6 +113,55 @@ test("abort rejects", async () => {
   controller.abort();
 
   await assert.rejects(result, { name: "AbortError" });
+});
+
+/** The CPU time of this process, which includes the Rust threads. */
+function cpuMs(since?: NodeJS.CpuUsage): number {
+  const { user, system } = process.cpuUsage(since);
+  return (user + system) / 1000;
+}
+
+test("abort stops the running work", async () => {
+  // The resize to a slightly smaller size and the encoding are more than half
+  // of the work. An abort during the decoding must prevent both.
+  const slow = { ...options, maxWidth: 1999, maxHeight: 16384 };
+  let input: ArrayBuffer;
+  let fullCpu = 0;
+  let fullTime = 0;
+  let height = 500;
+  // Measure, because the time depends on the machine and on the build profile.
+  do {
+    height *= 2;
+    input = png(2000, height, 16);
+    const start = process.cpuUsage();
+    const startTime = performance.now();
+    await image.resizeImage(input, slow);
+    fullCpu = cpuMs(start);
+    fullTime = performance.now() - startTime;
+  } while (fullCpu < 500 && height < 16000);
+
+  const controller = new AbortController();
+  const result = image.resizeImage(input, slow, { signal: controller.signal });
+  const rejected = assert.rejects(result, { name: "AbortError" });
+  let start = process.cpuUsage();
+  const deadline = performance.now() + 10_000;
+  // The decoding is more than 20 % of the work, so it runs at this moment.
+  while (cpuMs(start) < fullCpu * 0.03) {
+    assert.ok(performance.now() < deadline, "the work did not start");
+    await sleep(1);
+  }
+  start = process.cpuUsage();
+  controller.abort();
+  await rejected;
+
+  // The rest of the decoding is about 20 % of a full run. Work that ignores
+  // the abort would use about 97 %.
+  await sleep(fullTime * 1.5);
+  const cpuAfterAbort = cpuMs(start);
+  assert.ok(
+    cpuAfterAbort < fullCpu * 0.7,
+    `${cpuAfterAbort} ms of CPU after the abort, ${fullCpu} ms for a full run`,
+  );
 });
 
 test("JS thread stays free", async () => {
