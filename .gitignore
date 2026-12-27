@@ -1,0 +1,8 @@
+node_modules/
+target/
+.ferrum/
+*.xcframework
+jniLibs/
+dist/
+*.tgz
+.superpowers/
