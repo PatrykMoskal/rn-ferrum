@@ -1,0 +1,11 @@
+[package]
+name = "rn-ferrum"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+futures-channel = "0.3"
+rayon = "1.12"
+
+[dev-dependencies]
+futures-executor = "0.3"
