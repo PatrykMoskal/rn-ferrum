@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -247,8 +248,138 @@ test("a module in the same directory as the crate that it uses", (t) => {
   build(module, "ios");
   build(module, "android");
   assert.deepEqual(checkPackage(module), []);
-  edit(module, "src/lib.rs", "// changed");
-  assert.match(stale(module), /build: src\/lib\.rs\./);
+
+  // `npm publish` after `npm pack`.
+  edit(module, "my-module-0.1.0.tgz", "");
+  assert.equal(stale(module), "");
+  // A Rust file can include these.
+  for (const path of ["README.md", "data/test.tgz", "src/lib.rs"]) {
+    edit(module, path, "// changed");
+    assert.ok(stale(module).includes(`${path}`), path);
+  }
+});
+
+const members = (list: string) => `[workspace]\nmembers = [${list}]\nresolver = "2"\n`;
+const inherits = '[package]\nname = "helper"\nversion = "0.1.0"\nedition.workspace = true\n';
+const edition = (year: number) => `[workspace.package]\nedition = "${year}"\n`;
+
+// cargo refuses some of these crates as the root of a build, but not as a
+// dependency. The first file is in the workspace of the helper.
+const layouts: Record<string, Record<string, string>> = {
+  "is not a member of the workspace above it": {
+    "../Cargo.toml": members('"core"'),
+    "../core/Cargo.toml": cargo("core1"),
+    "../core/src/lib.rs": "",
+  },
+  "has a workspace with a missing member": {
+    "../helper/Cargo.toml": cargo("helper", members('"gone"')),
+  },
+  "is in a virtual workspace with a glob and a missing member": {
+    "../group/Cargo.toml": members('"crates/*", "gone"') + edition(2021),
+    "../group/crates/helper/Cargo.toml": inherits,
+    "../group/crates/helper/src/lib.rs": "",
+  },
+  "names its workspace": {
+    "../elsewhere/Cargo.toml": members('"../helper"') + edition(2021),
+    "../helper/Cargo.toml": inherits.replace("[package]", '[package]\nworkspace = "../elsewhere"'),
+  },
+  "is excluded from the nearest workspace": {
+    "../Cargo.toml": members('"a/helper", "gone"') + edition(2021),
+    "../a/Cargo.toml": `${members("")}exclude = ["helper"]\n`,
+    "../a/helper/Cargo.toml": inherits,
+    "../a/helper/src/lib.rs": "",
+  },
+};
+for (const [layout, files] of Object.entries(layouts)) {
+  for (const patch of [false, true]) {
+    test(`a ${patch ? "patched" : "path"} dependency that ${layout}`, (t) => {
+      const module = newModule(t);
+      const manifest = Object.keys(files).find((path) => path.endsWith("helper/Cargo.toml"));
+      const path = join("..", manifest ?? "../helper/Cargo.toml", "..");
+      const dependency = patch
+        ? `helper = "0.1"\n[patch.crates-io]\nhelper = { path = "${path}" }\n`
+        : `helper = { path = "${path}" }\n`;
+      writeFiles(module, { "rust/Cargo.toml": cargo("my_module", cdylib + dependency), ...files });
+      // cargo itself accepts the layout. This also writes Cargo.lock.
+      const check = ["check", "--quiet", "--offline"];
+      execFileSync("cargo", check, { cwd: join(module, "rust"), stdio: "pipe" });
+
+      build(module, "ios");
+      build(module, "android");
+      assert.deepEqual(checkPackage(module), []);
+      const [workspace, text] = Object.entries(files)[0]!;
+      edit(module, workspace, `${text}# changed\n`);
+      assert.ok(stale(module).includes(`build: ${workspace}.`), stale(module));
+    });
+  }
+}
+
+test("links in a crate that make a circle, and files that nobody can read", (t) => {
+  const module = newModule(t);
+  const src = join(module, "../helper/src");
+  symlinkSync("..", join(src, "up"));
+  symlinkSync("../..", join(src, "root"));
+  symlinkSync("self", join(src, "self"));
+  symlinkSync("missing", join(src, "dangling"));
+  writeFileSync(join(src, "secret"), "", { mode: 0 });
+  build(module, "ios");
+  build(module, "android");
+  assert.deepEqual(checkPackage(module), []);
+  edit(module, "../helper/src/lib.rs", "// changed");
+  assert.match(stale(module), /build: .*helper\/src\/lib\.rs/);
+});
+
+/** A module that depends on a crate that cargo cannot download, as without a network. */
+function moduleWithoutNetwork(t: TestContext, table: string): string {
+  const module = newModule(t);
+  const root = join(module, "..");
+  const line = { name: "win", vers: "1.0.0", deps: [], cksum: "0".repeat(64), features: {}, yanked: false };
+  writeFiles(root, {
+    "index/config.json": JSON.stringify({ dl: `file://${root}/missing/{crate}` }),
+    "index/3/w/win": JSON.stringify(line),
+    "home/config.toml":
+      `[registries.local]\nindex = "file://${root}/index"\n[net]\nretry = 0\ngit-fetch-with-cli = true\n`,
+    "my-module/rust/Cargo.toml": cargo(
+      "my_module",
+      `${cdylib}helper = { path = "../../helper" }\n[${table}]\nwin = { version = "1", registry = "local" }\n`,
+    ),
+  });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], {
+      cwd: join(root, "index"),
+      stdio: "pipe",
+    });
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "--no-gpg-sign", "-m", "index");
+
+  const home = process.env.CARGO_HOME;
+  process.env.CARGO_HOME = join(root, "home");
+  t.after(() => {
+    if (home === undefined) delete process.env.CARGO_HOME;
+    else process.env.CARGO_HOME = home;
+  });
+  // cargo can build it.
+  execFileSync("cargo", ["check", "--quiet"], { cwd: join(module, "rust"), stdio: "pipe" });
+  return module;
+}
+
+test("a crate for another system that was not downloaded", (t) => {
+  const module = moduleWithoutNetwork(t, "target.'cfg(windows)'.dependencies");
+  build(module, "ios");
+  build(module, "android");
+  assert.deepEqual(checkPackage(module), []);
+  edit(module, "../helper/src/lib.rs", "// changed");
+  assert.match(stale(module), /build: \.\.\/helper\/src\/lib\.rs\./);
+});
+
+test("dependencies that cargo cannot list do not stop the build", (t) => {
+  const module = moduleWithoutNetwork(t, "dev-dependencies");
+  const warn = t.mock.method(console, "warn", () => {});
+  build(module, "ios");
+  assert.ok(existsSync(join(module, iosBinary)));
+  assert.ok(!existsSync(join(module, ".ferrum/builds/ios.json")));
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /did not record the build.*win/s);
 });
 
 test("a crate from [patch.crates-io]", (t) => {
@@ -309,7 +440,11 @@ test("the name and version in package.json count, the rest does not", (t) => {
 test("build output, Finder files and files beside the framework do not count", (t) => {
   const module = builtModule(t);
   edit(module, "rust/target/output", "changed");
-  edit(module, "../helper/target/output", "from a build of the helper alone");
+  // A build of the helper alone. cargo tags only a target directory that it made.
+  edit(module, "../helper/target/CACHEDIR.TAG", "");
+  edit(module, "../helper/target/output", "");
+  edit(module, "../helper/out/.rustc_info.json", "");
+  edit(module, "../helper/out/output", "");
   edit(module, "rust/src/.DS_Store", "");
   edit(module, "ios/notes.txt", "");
   assert.deepEqual(checkPackage(module), []);

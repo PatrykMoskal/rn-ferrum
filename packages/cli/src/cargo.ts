@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { Platform } from "./machine.ts";
 
 interface CargoPackage {
   id: string;
@@ -26,10 +27,12 @@ export interface Crate {
 
 /**
  * What `cargo metadata` tells about the crate in `crateDir`. It needs no network.
- * cargo takes the toolchain file and the config from `cwd`.
+ *
+ * Only for the crate of the module. cargo checks the workspace of this crate,
+ * which it does not do for a dependency: a good dependency can fail here.
  */
-export function readCrate(crateDir: string, cwd = crateDir): Crate {
-  const metadata = readMetadata(crateDir, cwd, ["--no-deps"]);
+export function readCrate(crateDir: string): Crate {
+  const metadata = readMetadata(crateDir, ["--no-deps"]);
   return {
     package: findPackage(metadata, crateDir),
     workspaceDir: metadata.workspace_root,
@@ -38,45 +41,61 @@ export function readCrate(crateDir: string, cwd = crateDir): Crate {
 }
 
 /**
- * The directories of the crates that the build of `crateDir` compiles from
- * local source: the crate itself, and dependencies from a path or a `[patch]`.
+ * The directories of the crates that the build of `crate` compiles from local
+ * source: the crate itself, and dependencies from a path or a `[patch]`.
  * Fails if Cargo.lock is missing or old, unless cargo may write it.
  */
-export function localCrates(crateDir: string, mayWriteLock: boolean): string[] {
-  const { packages, resolve: graph } = readResolved(crateDir, mayWriteLock);
+export function localCrates(crate: Crate, platform: Platform, mayWriteLock: boolean): string[] {
+  const { packages, resolve: graph } = readResolved(crate, platform, mayWriteLock);
   const byId = new Map(packages.map((p) => [p.id, p]));
   const dependencies = new Map(graph!.nodes.map((node) => [node.id, node.dependencies]));
   // The set grows in the loop, which also visits the new entries. In a
   // workspace, this leaves out the members that the crate does not use.
-  const used = new Set([findPackage({ packages }, crateDir).id]);
+  const used = new Set([findPackage({ packages }, crateDirectory(crate)).id]);
   for (const id of used) for (const next of dependencies.get(id) ?? []) used.add(next);
   return [...used]
-    .map((id) => byId.get(id)!)
-    .filter((p) => p.source === null)
-    .map((p) => dirname(p.manifest_path));
+    .map((id) => byId.get(id))
+    .filter((p) => p?.source === null)
+    .map((p) => dirname(p!.manifest_path));
 }
 
 /** The metadata with all dependencies. Uses the network only if it must. */
-function readResolved(crateDir: string, mayWriteLock: boolean): Metadata {
+function readResolved(crate: Crate, platform: Platform, mayWriteLock: boolean): Metadata {
   // ubrn.config.yaml can turn on features, and a feature can add a crate.
-  const read = (...args: string[]) => readMetadata(crateDir, crateDir, ["--all-features", ...args]);
-  const hasLock = existsSync(join(readCrate(crateDir).workspaceDir, "Cargo.lock"));
-  // Without `--locked` this is the same change of Cargo.lock that the build makes.
-  if (!hasLock && mayWriteLock) return read();
-  try {
-    return read("--locked", "--offline");
-  } catch {
-    // For example, a crate for another system was not downloaded yet.
+  const all = "--all-features";
+  // Without `--locked`, cargo changes Cargo.lock in the same way as the build.
+  const lock = mayWriteLock ? [] : ["--locked"];
+  const only = targets[platform].flatMap((target) => ["--filter-platform", target]);
+  const attempts = [
+    [all, ...lock],
+    // Without a network, cargo can build although a crate for another system or
+    // for a feature was never downloaded. So ask for less.
+    [all, ...lock, ...only],
+    [...lock, ...only],
+  ];
+  // With `--offline` and no Cargo.lock, cargo would choose old versions.
+  if (existsSync(join(crate.workspaceDir, "Cargo.lock"))) {
+    attempts.unshift([all, "--locked", "--offline"]);
   }
-  try {
-    return read("--locked");
-  } catch (error) {
-    if (!mayWriteLock) throw error;
-    return read();
+  let failure: unknown;
+  for (const args of attempts) {
+    try {
+      return readMetadata(crateDirectory(crate), args);
+    } catch (error) {
+      failure = error;
+    }
   }
+  throw failure;
 }
 
-function readMetadata(crateDir: string, cwd: string, args: string[]): Metadata {
+const targets = {
+  ios: ["aarch64-apple-ios", process.arch === "x64" ? "x86_64-apple-ios" : "aarch64-apple-ios-sim"],
+  android: ["aarch64-linux-android", "x86_64-linux-android"],
+};
+
+const crateDirectory = (crate: Crate) => dirname(crate.package.manifest_path);
+
+function readMetadata(crateDir: string, args: string[]): Metadata {
   const manifest = join(crateDir, "Cargo.toml");
   try {
     return JSON.parse(
@@ -84,8 +103,9 @@ function readMetadata(crateDir: string, cwd: string, args: string[]): Metadata {
         "cargo",
         ["metadata", "--format-version", "1", "--manifest-path", manifest, ...args],
         {
+          // So that cargo reads the toolchain file and the config of the module.
           // Without the directory, cargo itself reports the missing manifest.
-          cwd: existsSync(cwd) ? cwd : undefined,
+          cwd: existsSync(crateDir) ? crateDir : undefined,
           encoding: "utf8",
           // The default of 1 MiB is not enough for many dependencies.
           maxBuffer: Infinity,

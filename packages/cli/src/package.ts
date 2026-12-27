@@ -74,13 +74,27 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   const library = libraryName(readCrate(join(root, "rust")));
   const readOutput = () => hashFiles(root, codeOutput(library, platform));
 
-  const before = hashSources(root, true);
+  // This can fail where the build does not, for example without a network.
+  let before: Hashes | undefined;
+  let failure: unknown;
+  try {
+    before = hashSources(root, platform, true);
+  } catch (error) {
+    failure = error;
+  }
   const oldOutput = new Map(Object.keys(readOutput()).map((path) => [path, version(root, path)]));
   const [program, ...args] = command;
   // If this fails, the old record stays. It still fits output that did not change.
   execFileSync(program!, args, { cwd: root, stdio: "inherit" });
 
-  const sources = hashSources(root, true);
+  if (!before) {
+    console.warn(
+      "The build is ready, but ferrum did not record the build, because cargo could not list the " +
+        `dependencies:\n${(failure as Error).message}\nBefore you publish, run the build again.`,
+    );
+    return;
+  }
+  const sources = hashSources(root, platform, true);
   // cargo itself can write Cargo.lock.
   const edited = changedFiles(before, sources).filter((path) => basename(path) !== "Cargo.lock");
   if (edited.length > 0) {
@@ -130,16 +144,14 @@ export function checkPackage(moduleDir: string): string[] {
     problems.push(...missing.map((path) => `${path} is missing. ${runScript(platform)}`));
     return missing.length === 0;
   });
-  if (complete.length === 0) return problems;
-
-  let sources: Hashes;
-  try {
-    sources = hashSources(root, false);
-  } catch (error) {
-    // For example, Cargo.lock is missing or does not fit Cargo.toml.
-    return [...problems, `${(error as Error).message}\n${bothScripts}`];
-  }
   for (const platform of complete) {
+    let sources: Hashes;
+    try {
+      sources = hashSources(root, platform, false);
+    } catch (error) {
+      // For example, Cargo.lock is missing or does not fit Cargo.toml.
+      return [...problems, `${(error as Error).message}\n${bothScripts}`];
+    }
     const output = hashFiles(root, codeOutput(library, platform));
     const problem = recordProblem(root, platform, { ...sources, ...output });
     if (problem) problems.push(`${problem} ${runScript(platform)}`);

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { localCrates, readCrate } from "./cargo.ts";
+import type { Platform } from "./machine.ts";
 
 /** The hash of each file. The keys are paths relative to the module. */
 export type Hashes = Record<string, string>;
@@ -13,42 +14,41 @@ export type Hashes = Record<string, string>;
  *   through `[patch]`, with the Cargo.toml of their workspaces.
  * - The Cargo.lock of the module. cargo ignores the one of a dependency.
  * - The cargo config and toolchain files that cargo and rustup find from rust/
- *   up to the root of the workspace or of the Git repository.
+ *   up to the outermost of: the module, its workspace, the Git repository.
  * - ubrn.config.yaml, and the name and version in package.json.
  *
  * Not covered. A change of these needs a new build, and nothing reports it:
  *
  * - The versions of the tools: Rust (also `rustup update`), Xcode, the NDK, ubrn.
  * - Environment variables, such as RUSTFLAGS.
- * - Cargo config and toolchain files above that root, such as ~/.cargo/config.toml,
- *   the default of rustup, and files that a config names (`include`).
- * - Files outside the crates that a build script or `include_bytes!` reads.
- * - Edited copies of crates from a registry or Git, such as with `cargo vendor`.
+ * - Cargo config and toolchain files above that directory, such as
+ *   ~/.cargo/config.toml, the default of rustup, and files that a config names
+ *   (`include`).
+ * - Files outside the crates that a build script or `include_bytes!` reads, and
+ *   files in the crates that nobody can read.
+ * - Edited copies of crates from a registry or Git, such as with `cargo vendor`,
+ *   outside the directories of the crates above.
  */
-export function hashSources(root: string, mayWriteLock: boolean): Hashes {
-  const rust = join(root, "rust");
-  const crateDirs = localCrates(rust, mayWriteLock);
-  // With the directory of the module, as in the build.
-  const crates = crateDirs.map((crateDir) => readCrate(crateDir, rust));
-  const { workspaceDir } = readCrate(rust);
-
+export function hashSources(root: string, platform: Platform, mayWriteLock: boolean): Hashes {
+  const crate = readCrate(join(root, "rust"));
+  const crateDirs = localCrates(crate, platform, mayWriteLock);
   const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const targetDirs = new Set(crates.map((crate) => crate.targetDir));
-  // A crate can contain modules, also this one. Only their Rust crates count,
-  // and those are in the list if the build uses them.
-  const isModule = (path: string) => existsSync(join(path, "ubrn.config.yaml"));
-  // A crate can also be in the same directory as the module.
+  // A crate can be in the same directory as the module. All other files there
+  // count, because Rust can include any file, such as README.md.
   const outputs = new Set(
     [".ferrum", "ios", "android", "src/generated", "src/index.tsx", "package.json"].map((path) =>
       join(root, path),
     ),
   );
   const skip = (path: string) =>
-    targetDirs.has(path) ||
+    path === crate.targetDir ||
     outputs.has(path) ||
     basename(path) === "Cargo.lock" ||
-    path.endsWith(".podspec") ||
-    isModule(path);
+    // `npm pack` and ubrn write these beside package.json.
+    (dirname(path) === root && [".tgz", ".podspec"].includes(extname(path))) ||
+    // A crate can contain modules, also this one. Only their Rust crates count,
+    // and those are in the list if the build uses them.
+    existsSync(join(path, "ubrn.config.yaml"));
 
   return {
     // ubrn writes them to the Info.plist of the framework.
@@ -56,20 +56,39 @@ export function hashSources(root: string, mayWriteLock: boolean): Hashes {
     ...hashFiles(root, crateDirs, skip),
     ...hashFiles(root, [
       "ubrn.config.yaml",
-      join(workspaceDir, "Cargo.lock"),
-      ...crates.map((crate) => join(crate.workspaceDir, "Cargo.toml")),
-      ...configFiles(root, workspaceDir),
+      join(crate.workspaceDir, "Cargo.toml"),
+      join(crate.workspaceDir, "Cargo.lock"),
+      ...crateDirs.flatMap(workspaceManifests),
+      ...configFiles(root, crate.workspaceDir),
     ]),
   };
 }
 
+/**
+ * The Cargo.toml files from which the crate can inherit values: each one above
+ * it, and the one that `package.workspace` names. That can be more than cargo
+ * reads, because this does not parse TOML. It must not ask cargo, see readCrate.
+ */
+function workspaceManifests(crateDir: string): string[] {
+  const manifest = readFileSync(join(crateDir, "Cargo.toml"), "utf8");
+  const named = [...manifest.matchAll(/\bworkspace["']?\s*=\s*(["'])(.*?)\1/g)].map((match) =>
+    resolve(crateDir, match[2]!),
+  );
+  return [...parents(crateDir).slice(1), ...named].map((path) => join(path, "Cargo.toml"));
+}
+
+/** The directory and all directories above it. */
+function parents(directory: string): string[] {
+  const parent = dirname(directory);
+  return parent === directory ? [directory] : [directory, ...parents(parent)];
+}
+
 /** The places of cargo config and toolchain files, from rust/ to the outermost root. */
 function configFiles(root: string, workspaceDir: string): string[] {
-  const parents = [join(root, "rust")];
-  while (dirname(parents.at(-1)!) !== parents.at(-1)) parents.push(dirname(parents.at(-1)!));
-  const repository = parents.findIndex((path) => existsSync(join(path, ".git")));
-  const last = Math.max(parents.indexOf(root), parents.indexOf(workspaceDir), repository);
-  return parents
+  const directories = parents(join(root, "rust"));
+  const repository = directories.findIndex((path) => existsSync(join(path, ".git")));
+  const last = Math.max(directories.indexOf(root), directories.indexOf(workspaceDir), repository);
+  return directories
     .slice(0, last + 1)
     .flatMap((path) =>
       [".cargo/config.toml", ".cargo/config", "rust-toolchain.toml", "rust-toolchain"].map((file) =>
@@ -79,8 +98,9 @@ function configFiles(root: string, workspaceDir: string): string[] {
 }
 
 /**
- * Hashes files and directories with all their files, without those in the
- * directories for which `skip` is true. Ignores paths that do not exist.
+ * Hashes files and directories with all their files, without the paths for
+ * which `skip` is true. Ignores paths that do not exist. A path that cannot be
+ * read does not fail, because cargo can build the crate without it.
  */
 export function hashFiles(
   root: string,
@@ -88,21 +108,33 @@ export function hashFiles(
   skip: (path: string) => boolean = () => false,
 ): Hashes {
   const hashes: Hashes = {};
+  // A link to a directory above it makes a circle. So visit each one only once.
+  const visited = new Set<string>();
   const visit = (path: string) => {
     const stat = statSync(path, { throwIfNoEntry: false });
     if (stat?.isFile()) {
       hashes[relative(root, path)] = hash(readFileSync(path));
     } else if (stat?.isDirectory()) {
-      const names = readdirSync(path);
-      // cargo puts this file in each target directory.
-      if (names.includes("CACHEDIR.TAG")) return;
+      const real = realpathSync(path);
+      if (visited.has(real)) return;
+      visited.add(real);
+      // Sorted, so that a copy of the files gives the same paths.
+      const names = readdirSync(path).sort();
+      // cargo writes these to a target directory, the first only if it made it.
+      if (names.includes("CACHEDIR.TAG") || names.includes(".rustc_info.json")) return;
       for (const name of names) {
-        const child = join(path, name);
-        if (!ignored.has(name) && !skip(child)) visit(child);
+        if (!ignored.has(name) && !skip(join(real, name))) tryVisit(join(path, name));
       }
     }
   };
-  for (const path of paths) visit(resolve(root, path));
+  const tryVisit = (path: string) => {
+    try {
+      visit(path);
+    } catch (error) {
+      hashes[relative(root, path)] = `not read: ${(error as NodeJS.ErrnoException).code}`;
+    }
+  };
+  for (const path of paths) tryVisit(resolve(root, path));
   return hashes;
 }
 

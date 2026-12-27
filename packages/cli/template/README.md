@@ -50,6 +50,7 @@ These changes count:
 - Rust code in `rust/`, and in crates that `rust/Cargo.toml` uses by `path` or `[patch]`.
 - `Cargo.toml`, `Cargo.lock` and `ubrn.config.yaml`.
 - Cargo config files and Rust toolchain files, from `rust/` up to the root of the Git repository.
+  Without Git, up to the directory of the module, or up to the Cargo workspace of `rust/` if that is higher.
 - The name and the version in `package.json`.
 - The files that a build writes to `src/generated`, and the native code.
 
@@ -59,13 +60,18 @@ Run both builds again after one of them:
 - A new version of Rust, Xcode or the Android NDK.
 - A new version of the code generator, `uniffi-bindgen-react-native`.
 - An environment variable, such as `RUSTFLAGS`.
-- A Cargo config file or a toolchain setting outside the repository, such as `~/.cargo/config.toml`.
+- A Cargo config file or a toolchain setting above that directory, such as `~/.cargo/config.toml`.
 - A file that a Cargo config file includes.
 - A file outside the crates that a build script or `include_bytes!` reads.
-- A crate in a `cargo vendor` directory that you edited.
+- A crate that you edited in a `cargo vendor` directory outside `rust/`.
+
+Each file in a crate counts, also its `README.md`, because Rust code can include any file.
+The files that `npm pack` and the build write do not count.
 
 The build scripts run `ferrum record-build`, which records what the build used.
 It does not accept the options `--no-cargo`, `--no-jniLibs` and `--no-xcodebuild`, because they skip a part of the build.
+Without a network, a build can succeed and still not be recorded.
+Then `ferrum record-build` prints a warning, and you must build again before you publish.
 
 ## Test the module
 
