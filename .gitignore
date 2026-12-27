@@ -6,3 +6,4 @@ jniLibs/
 dist/
 *.tgz
 .superpowers/
+modules/*/android/build/
