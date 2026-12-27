@@ -21,17 +21,23 @@ function cpuMs(since?: NodeJS.CpuUsage): number {
 }
 
 test("abort stops the running work", async () => {
-  // Large enough to run much longer than the 100 ms before the abort.
-  const limit = 2_000_000;
-  let start = process.cpuUsage();
-  const startTime = performance.now();
-  await countPrimes(limit);
-  const fullCpu = cpuMs(start);
-  const fullTime = performance.now() - startTime;
-  assert.ok(fullTime > 400, `the full run took only ${fullTime} ms. Raise the limit.`);
+  // The full run must take much longer than the 100 ms before the abort. The
+  // time depends on the machine and on the build profile, so measure it.
+  const maxLimit = 50_000_000;
+  let limit = 500_000;
+  let fullCpu = 0;
+  let fullTime = 0;
+  do {
+    limit = Math.min(limit * 2, maxLimit);
+    const start = process.cpuUsage();
+    const startTime = performance.now();
+    await countPrimes(limit);
+    fullCpu = cpuMs(start);
+    fullTime = performance.now() - startTime;
+  } while (fullTime <= 400 && limit < maxLimit);
 
   const controller = new AbortController();
-  start = process.cpuUsage();
+  let start = process.cpuUsage();
   const result = countPrimes(limit, { signal: controller.signal });
   const rejected = assert.rejects(result, { name: "AbortError" });
   await sleep(100);

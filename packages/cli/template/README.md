@@ -4,10 +4,42 @@ A React Native module written in Rust.
 The Rust code is in `rust/src/lib.rs`.
 The TypeScript API comes from the Rust code.
 
+## What you need
+
+| Tool | Version |
+| --- | --- |
+| Node | 22.13 or later |
+| Rust | Rust 1.88 or later, installed with rustup |
+| Android NDK | 28 or later |
+| Xcode and CocoaPods | for iOS, only on a Mac |
+
+You can build on macOS and Linux.
+The command `ferrum doctor` checks these tools and tells you how to install what is missing.
+
+An app that uses the module needs these versions or later.
+Older versions are not tested.
+
+| Package or system | Version |
+| --- | --- |
+| `react-native` | 0.88.2 |
+| `react` | 19.3.0 |
+| `expo`, if the app uses it | SDK 58 |
+| `@ubjs/react-native` | 0.31.0-8, and no other version |
+| iOS | 15.1 |
+| Android | 7 (API 24) |
+
+The module contains native code, so it does not work in Expo Go.
+Use a development build.
+
 ## Before you publish
 
 1. In `package.json`, change `OWNER` to your GitHub account, in `repository`, `homepage` and `author`.
 2. In `package.json`, set `description` and `license`.
+3. Build the module for iOS and for Android.
+4. Run `npm pack`.
+
+`npm pack` and `npm publish` run `ferrum check-package` first.
+It stops them when a build is missing, or when a file changed after the last build.
 
 ## Test the module
 
@@ -16,6 +48,7 @@ You do not need a phone or a simulator.
 
 1. Install the dependencies with `bun install`.
 2. Check your machine with `bunx ferrum doctor`.
+   Add `--ios` or `--android` to check for one platform only.
 3. Run the tests with `bun run test`.
 
 The first run takes longer, because it builds the code generator.
@@ -27,14 +60,27 @@ The first run takes longer, because it builds the code generator.
 3. Run `bun run build:android`.
 
 A build writes the TypeScript API to `src` and the native code to `ios` and `android`.
+Run one build after the other, not both at the same time.
+After a build, `bun run typecheck` checks the TypeScript code.
+
+**Run both builds after each change of the Rust code, also after a change of a comment.**
+The documentation comment of an exported function is part of its checksum.
+If the TypeScript API and the native code are not from the same Rust code, the app stops with `ApiChecksumMismatch`.
+
+Commit the files that a build writes to `src` and `android`, and the `.podspec` file.
+The native code stays out of Git.
 
 ## Use the module in an app
 
 1. Build the module for each platform that the app needs.
 2. Make a package file with `npm pack`.
-3. In the app, install the package file.
+   This needs both builds.
+   To pack only one platform for a test, use `npm pack --ignore-scripts`.
+3. In the app, install the package file with `npm install <path to the .tgz file>`.
 4. In the app, add `@ubjs/react-native` as a direct dependency with `npm install --save-exact @ubjs/react-native@0.31.0-8`.
 5. Build the native app again.
+   With Expo, run `npx expo run:ios` or `npx expo run:android`.
+   Without Expo, run `pod install` in the `ios` directory of the app, then build the app.
 
 The app must list `@ubjs/react-native` itself.
 If it does not, React Native does not link that package.
