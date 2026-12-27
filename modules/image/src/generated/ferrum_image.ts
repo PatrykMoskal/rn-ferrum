@@ -21,6 +21,10 @@ const uniffiIsDebug =
 
 /**
  * Fits an image into the box in `options`. It never enlarges the image.
+ *
+ * All calls share a memory budget. A call that waits for memory delays the
+ * calls after it. The budget does not include `data` of calls that wait, or
+ * finished results. So do not start many calls with large `data` at one time.
  */
 export async function resizeImage(data: ArrayBuffer, options: ResizeOptions, asyncOpts_?: { signal: AbortSignal }): Promise<ResizedImage> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
@@ -63,6 +67,12 @@ export async function resizeImage(data: ArrayBuffer, options: ResizeOptions, asy
 /**
  * Like [`resize_image`], for files. `input` and `output` are paths or
  * `file://` URLs, and can name the same file.
+ *
+ * An abort is best effort: a call that is aborted at the last moment can still
+ * replace the output.
+ *
+ * `input` must be a regular file. If `output` is a symbolic link, a regular
+ * file replaces the link, and the file it points to does not change.
  */
 export async function resizeImageFile(input: string, output: string, options: ResizeOptions, asyncOpts_?: { signal: AbortSignal }): Promise<ImageSize> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
@@ -716,10 +726,10 @@ function uniffiEnsureInitialized() {
     if (bindingsContractVersion !== scaffoldingContractVersion) {
         throw new UniffiInternalError.ContractVersionMismatch(scaffoldingContractVersion, bindingsContractVersion);
     }
-    if (nativeModule().uniffi_ferrum_image_checksum_func_resize_image() !== 42534) {
+    if (nativeModule().uniffi_ferrum_image_checksum_func_resize_image() !== 13297) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ferrum_image_checksum_func_resize_image");
     }
-    if (nativeModule().uniffi_ferrum_image_checksum_func_resize_image_file() !== 12739) {
+    if (nativeModule().uniffi_ferrum_image_checksum_func_resize_image_file() !== 39093) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ferrum_image_checksum_func_resize_image_file");
     }
 
