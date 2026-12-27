@@ -2,6 +2,7 @@
 name = "ferrum_image"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
 
 [lib]
 crate-type = ["lib", "cdylib"]
@@ -13,9 +14,10 @@ thiserror = "2"
 url = "2"
 tempfile = "3"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
-fast_image_resize = { version = "6.2.0", features = ["image", "rayon"] }
+# Without its `rayon` feature: see src/memory.rs.
+fast_image_resize = { version = "6.2.0", features = ["image"] }
 # The JPEG library of `image`, used directly for its strict mode.
-zune-jpeg = "0.5.5"
+zune-jpeg = "0.5.19"
 
 [dev-dependencies]
 futures-executor = "0.3"

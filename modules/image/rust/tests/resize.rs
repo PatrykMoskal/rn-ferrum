@@ -1,3 +1,6 @@
+mod common;
+
+use common::progressive_jpeg;
 use ferrum_image::{
     resize_image, resize_image_file, ImageError, OutputFormat, ResizeOptions, ResizedImage,
 };
@@ -5,7 +8,7 @@ use futures_executor::block_on;
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::codecs::png::{PngDecoder, PngEncoder};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, Rgb, RgbImage, RgbaImage};
-use std::fs::Permissions;
+use std::fs::{File, Permissions};
 use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -119,10 +122,23 @@ fn applies_exif_rotation() {
         0xFF, 0xE1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0,
         0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
     ];
-    let mut data = jpeg(40, 20);
+    let red_top_left = RgbImage::from_fn(80, 40, |x, y| {
+        Rgb(if x < 40 && y < 20 {
+            [255, 0, 0]
+        } else {
+            [0, 0, 255]
+        })
+    });
+    let mut data = encode(&red_top_left.into(), ImageFormat::Jpeg);
     data.splice(2..2, exif);
-    let result = resize(data, options(100, 100, OutputFormat::Jpeg)).unwrap();
-    assert_eq!((result.width, result.height), (20, 40));
+    let result = resize(data, options(100, 100, OutputFormat::Png)).unwrap();
+    assert_eq!((result.width, result.height), (40, 80));
+
+    // Orientation 6: a turn to the right, so top left becomes top right.
+    let upright = image::load_from_memory(&result.data).unwrap().into_rgb8();
+    let is_red = |x, y| upright.get_pixel(x, y)[0] > 200 && upright.get_pixel(x, y)[2] < 50;
+    let corners = [(2, 2), (37, 2), (2, 77), (37, 77)].map(|(x, y)| is_red(x, y));
+    assert_eq!(corners, [false, true, false, false]);
 }
 
 #[test]
@@ -262,13 +278,94 @@ fn image_that_grows_past_the_limit_is_too_large() {
     assert_too_large(png_header(10240, 10240, 0));
 }
 
+/// Replaces the size that a JPEG declares.
+fn declare_size(data: &mut [u8], width: u16, height: u16) {
+    let frame = data
+        .windows(2)
+        .position(|w| matches!(w, [0xFF, 0xC0 | 0xC2]))
+        .unwrap();
+    // Marker, length, precision, then height and width.
+    data[frame + 5..frame + 7].copy_from_slice(&height.to_be_bytes());
+    data[frame + 7..frame + 9].copy_from_slice(&width.to_be_bytes());
+}
+
 #[test]
 fn huge_jpeg_is_too_large() {
     let mut data = jpeg(16, 16);
-    let frame = data.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
-    // Marker, length, precision, then height and width.
-    data[frame + 5..frame + 9].copy_from_slice(&[0xEA, 0x60, 0xEA, 0x60]);
+    declare_size(&mut data, 60000, 60000);
     assert_too_large(data);
+}
+
+/// Its pixels fit in the limit. With the coefficients, it needs 830 MB.
+#[test]
+fn progressive_jpeg_counts_the_coefficients() {
+    let mut data = progressive_jpeg(16, 16, 0x11);
+    declare_size(&mut data, 9400, 9400);
+    assert_too_large(data);
+}
+
+/// The size check passes, so the error is about the missing pixels.
+#[test]
+fn baseline_jpeg_of_the_same_size_is_accepted() {
+    let mut data = jpeg(16, 16);
+    declare_size(&mut data, 9400, 9400);
+    let result = resize(data, options(10, 10, OutputFormat::Jpeg));
+    assert!(matches!(result, Err(ImageError::Decode { .. })));
+}
+
+#[test]
+fn accepts_progressive_photo_of_12_megapixels() {
+    for sampling in [0x11, 0x22] {
+        let data = progressive_jpeg(4000, 3000, sampling);
+        let result = resize(data, options(800, 800, OutputFormat::Jpeg)).unwrap();
+        assert_eq!((result.width, result.height), (800, 600));
+    }
+}
+
+#[test]
+fn rejects_declared_side_of_zero() {
+    for (width, height) in [(0, 16), (16, 0)] {
+        let mut jpeg = jpeg(16, 16);
+        declare_size(&mut jpeg, width, height);
+        let png = png_header(width.into(), height.into(), 2);
+        for data in [jpeg, png] {
+            let result = resize(data, options(10, 10, OutputFormat::Jpeg));
+            assert!(matches!(result, Err(ImageError::Decode { .. })));
+        }
+    }
+}
+
+/// The decoder accepts this header: the real height can follow the pixels. So
+/// the size check must reject it.
+#[test]
+fn jpeg_without_a_height_is_rejected_by_the_size_check() {
+    let mut data = jpeg(16, 16);
+    declare_size(&mut data, 16, 0);
+    match resize(data, options(10, 10, OutputFormat::Jpeg)) {
+        Err(ImageError::Decode { reason }) => {
+            assert_eq!(reason, "the image has a width or height of zero");
+        }
+        other => panic!("{:?}", other.map(|image| image.width)),
+    }
+}
+
+/// More than the largest image within the pixel limit needs.
+const TOO_MANY_BYTES: usize = 320 * 1024 * 1024 + 1;
+
+#[test]
+fn oversized_data_is_too_large() {
+    assert_too_large(vec![0; TOO_MANY_BYTES]);
+}
+
+#[test]
+fn oversized_file_is_too_large() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("in.jpg");
+    // A sparse file: it uses no space on the disk.
+    let file = File::create(&input).unwrap();
+    file.set_len(TOO_MANY_BYTES as u64).unwrap();
+    let result = resize_file(input.to_str().unwrap(), &dir.path().join("out.jpg"));
+    assert!(matches!(result, Err(ImageError::TooLarge)));
 }
 
 fn assert_resized(path: &Path) {

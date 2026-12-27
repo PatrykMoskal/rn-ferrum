@@ -1,29 +1,29 @@
 //! Decodes, resizes and encodes one image in memory.
 
+use crate::header::{decode_error, jpeg_decoder, png_decoder, png_error, Header};
 use crate::{ImageError, OutputFormat, ResizeOptions, ResizedImage};
 use fast_image_resize::Resizer;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits, RgbImage};
-use rn_ferrum::CancelToken;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageEncoder, ImageFormat, RgbImage};
 use std::io::Cursor;
-use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+use zune_jpeg::zune_core::bytestream::ZCursor;
 
 const MAX_SIDE: u32 = 16384;
-/// The largest buffer for the pixels of one image.
-const MAX_ALLOC: u64 = 256 * 1024 * 1024;
 
 /// Fits a JPEG or PNG image into the box in `options`.
 ///
 /// The result has the EXIF orientation applied and keeps the ICC profile.
+/// `header` must be the header of `data`.
 pub fn resize(
     data: &[u8],
+    header: Header,
     options: &ResizeOptions,
-    cancel: &CancelToken,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Result<ResizedImage, ImageError> {
-    check(options)?;
-    let (image, icc_profile) = decode(data)?;
-    stop_if_cancelled(cancel)?;
+    let image = decode(data, &header)?;
+    stop_if(is_cancelled())?;
 
     let (width, height) = fit(image.width(), image.height(), options);
     let mut resized = DynamicImage::new(width, height, image.color());
@@ -31,16 +31,16 @@ pub fn resize(
         .resize(&image, &mut resized, None)
         .map_err(encode_error)?;
     drop(image);
-    stop_if_cancelled(cancel)?;
+    stop_if(is_cancelled())?;
 
     Ok(ResizedImage {
-        data: encode(resized, icc_profile, options)?,
+        data: encode(resized, header.icc_profile, options)?,
         width,
         height,
     })
 }
 
-fn check(options: &ResizeOptions) -> Result<(), ImageError> {
+pub fn check_options(options: &ResizeOptions) -> Result<(), ImageError> {
     let sides = 1..=MAX_SIDE;
     let reason = if !sides.contains(&options.max_width) || !sides.contains(&options.max_height) {
         "max_width and max_height must be from 1 to 16384"
@@ -54,92 +54,64 @@ fn check(options: &ResizeOptions) -> Result<(), ImageError> {
     })
 }
 
-fn stop_if_cancelled(cancel: &CancelToken) -> Result<(), ImageError> {
-    if cancel.is_cancelled() {
+pub fn stop_if(cancelled: bool) -> Result<(), ImageError> {
+    if cancelled {
         return Err(ImageError::Cancelled);
     }
     Ok(())
 }
 
-/// Returns upright RGB8 or RGBA8 pixels and the ICC profile.
-fn decode(data: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), ImageError> {
-    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
-    if !matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Png)) {
-        return Err(ImageError::UnsupportedFormat);
-    }
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_ALLOC);
-    reader.limits(limits);
-    let is_jpeg = reader.format() == Some(ImageFormat::Jpeg);
-
-    let mut decoder = reader.into_decoder().map_err(decode_error)?;
-    check_size(&decoder)?;
-    let orientation = decoder.orientation().map_err(decode_error)?;
-    let icc_profile = decoder
-        .icc_profile()
-        .map_err(decode_error)?
-        .filter(|profile| describes_rgb(profile));
-
-    let mut image = if is_jpeg {
-        drop(decoder);
-        decode_jpeg(data)?
+/// The largest amount of memory in bytes that [`resize`] holds at one time,
+/// without its input.
+pub fn peak_memory(header: &Header, options: &ResizeOptions) -> u64 {
+    let source = header.pixels();
+    let has_alpha = header.channels == 4;
+    let is_turned = matches!(
+        header.orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    let (width, height) = if is_turned {
+        (header.height, header.width)
     } else {
-        let image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+        (header.width, header.height)
+    };
+    let (out_width, out_height) = fit(width, height, options);
+    let bytes = |width: u32, height: u32| u64::from(width) * u64::from(height) * header.channels;
+    let output = bytes(out_width, out_height);
+
+    // A turn copies the image. The other orientations change it in place.
+    let turning = if is_turned { 2 * source } else { source };
+    // The vertical pass writes to a buffer, and alpha needs a second source.
+    let premultiplied = if has_alpha { source } else { 0 };
+    let resizing = source + premultiplied + bytes(width, out_height) + output;
+    // The pixels, their copy without alpha, and at most the same size encoded.
+    let encoding = 3 * output;
+    header.decoding.max(turning).max(resizing).max(encoding)
+}
+
+/// Returns upright RGB8 or RGBA8 pixels.
+fn decode(data: &[u8], header: &Header) -> Result<DynamicImage, ImageError> {
+    let mut image = if header.format == ImageFormat::Jpeg {
+        let pixels = jpeg_decoder(ZCursor::new(data))
+            .decode()
+            .map_err(decode_error)?;
+        RgbImage::from_raw(header.width, header.height, pixels)
+            .map(DynamicImage::from)
+            .ok_or_else(|| decode_error("the pixel buffer has the wrong size"))?
+    } else {
+        let decoder = png_decoder(Cursor::new(data))?;
+        let image = DynamicImage::from_decoder(decoder).map_err(png_error)?;
         if image.color().has_alpha() {
             image.into_rgba8().into()
         } else {
             image.into_rgb8().into()
         }
     };
-    image.apply_orientation(orientation);
-    Ok((image, icc_profile))
-}
-
-/// The `image` decoder returns a truncated JPEG without an error, and it cannot
-/// be made strict. So decode the pixels with its JPEG library in strict mode.
-/// The caller must check the declared size first.
-fn decode_jpeg(data: &[u8]) -> Result<DynamicImage, ImageError> {
-    let options = DecoderOptions::default()
-        .set_strict_mode(true)
-        .set_max_width(usize::MAX)
-        .set_max_height(usize::MAX)
-        .jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let pixels = decoder.decode().map_err(jpeg_error)?;
-    decoder
-        .dimensions()
-        .and_then(|(width, height)| RgbImage::from_raw(width as u32, height as u32, pixels))
-        .map(DynamicImage::from)
-        .ok_or_else(|| jpeg_error("the pixel buffer has the wrong size"))
-}
-
-fn jpeg_error(error: impl std::fmt::Display) -> ImageError {
-    ImageError::Decode {
-        reason: error.to_string(),
-    }
-}
-
-/// The decoders do not all enforce `max_alloc`, so check the declared size
-/// before the pixels are allocated. The conversion to RGB or RGBA can make
-/// the image larger than the decoded one.
-fn check_size(decoder: &impl ImageDecoder) -> Result<(), ImageError> {
-    let (width, height) = decoder.dimensions();
-    let channels = if decoder.color_type().has_alpha() {
-        4
-    } else {
-        3
-    };
-    let converted = u64::from(width) * u64::from(height) * channels;
-    if decoder.total_bytes().max(converted) > MAX_ALLOC {
-        return Err(ImageError::TooLarge);
-    }
-    Ok(())
-}
-
-/// The output pixels are RGB, so a gray or CMYK profile would be wrong for them.
-fn describes_rgb(profile: &[u8]) -> bool {
-    // Bytes 16 to 20 of an ICC header name the color space of the data.
-    !matches!(profile.get(16..20), Some(b"GRAY" | b"CMYK"))
+    image.apply_orientation(header.orientation);
+    Ok(image)
 }
 
 /// The largest size with the same ratio that fits the box and the source.
@@ -159,7 +131,7 @@ fn encode(
     let mut data = Vec::new();
     match options.format {
         OutputFormat::Jpeg => {
-            // `check` limited the quality to 100, so it fits.
+            // `check_options` limited the quality to 100, so it fits.
             let encoder = JpegEncoder::new_with_quality(&mut data, options.quality as u8);
             write(on_white(image), encoder, icc_profile)?;
         }
@@ -193,15 +165,6 @@ fn on_white(image: DynamicImage) -> DynamicImage {
         }
     }
     rgb.into()
-}
-
-fn decode_error(error: image::ImageError) -> ImageError {
-    match error {
-        image::ImageError::Limits(_) => ImageError::TooLarge,
-        other => ImageError::Decode {
-            reason: other.to_string(),
-        },
-    }
 }
 
 fn encode_error(error: impl std::fmt::Display) -> ImageError {
