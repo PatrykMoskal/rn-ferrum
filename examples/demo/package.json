@@ -1,0 +1,14 @@
+{
+  "name": "ferrum-demo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Demo screen of rn-ferrum-image for the example apps",
+  "main": "./DemoScreen.tsx",
+  "types": "./DemoScreen.tsx",
+  "files": ["*.ts", "*.tsx"],
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*",
+    "rn-ferrum-image": "*"
+  }
+}

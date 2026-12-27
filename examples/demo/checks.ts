@@ -1,0 +1,123 @@
+import { ImageError, OutputFormat, resizeImage, type ResizedImage } from "rn-ferrum-image";
+import { FIXTURE_BASE64 } from "./fixture";
+
+export type CheckResult = { name: string; ok: boolean; detail: string };
+
+/** The longest time in ms that the JS thread can stop while Rust works. */
+const MAX_JS_GAP = 50;
+
+const options = { maxWidth: 800, maxHeight: 800, format: OutputFormat.Jpeg, quality: 80 };
+
+let fixture: ArrayBuffer | undefined;
+
+function fixtureBytes(): ArrayBuffer {
+  fixture ??= Uint8Array.from(atob(FIXTURE_BASE64), (char) => char.charCodeAt(0)).buffer;
+  return fixture;
+}
+
+export function resizeFixture(): Promise<ResizedImage> {
+  return resizeImage(fixtureBytes(), options);
+}
+
+/** Returns what `promise` rejects with. Throws if it resolves. */
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("the call did not reject");
+}
+
+function expect(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function resize(): Promise<string> {
+  const { width, height, data } = await resizeFixture();
+  const size = `${width}x${height}`;
+  const [first, second] = new Uint8Array(data);
+
+  expect(size === "800x600", `expected 800x600, got ${size}`);
+  expect(first === 0xff && second === 0xd8, "the result is not a JPEG");
+  return `${size}, ${data.byteLength} bytes`;
+}
+
+async function typedError(): Promise<string> {
+  const error = await rejection(resizeImage(fixtureBytes(), { ...options, maxWidth: -1 }));
+
+  expect(ImageError.InvalidOptions.instanceOf(error), `got ${error}`);
+  return `ImageError.InvalidOptions: ${error.inner.reason}`;
+}
+
+async function abort(): Promise<string> {
+  const controller = new AbortController();
+  const call = resizeImage(fixtureBytes(), options, { signal: controller.signal });
+  controller.abort();
+  const error = await rejection(call);
+
+  expect(error instanceof Error && error.name === "AbortError", `got ${error}`);
+  return error.name;
+}
+
+async function freeJsThread(): Promise<string> {
+  const input = fixtureBytes();
+  // Almost full size, because a fast phone makes the 800x600 image in one frame.
+  const slow = { ...options, maxWidth: 3999, maxHeight: 3999, quality: 100 };
+  const called = performance.now();
+  const call = resizeImage(input, slow);
+
+  // Timed from here: the call above copies the input on the JS thread.
+  const start = performance.now();
+  let last = start;
+  let gap = 0;
+  let ticks = 0;
+  const tick = () => {
+    const now = performance.now();
+    gap = Math.max(gap, now - last);
+    last = now;
+  };
+  const timer = setInterval(() => {
+    ticks++;
+    tick();
+  }, 1);
+  try {
+    await call;
+  } finally {
+    clearInterval(timer);
+    tick();
+  }
+
+  const detail =
+    `largest gap ${gap.toFixed(1)} ms, ${ticks} ticks in ${(last - start).toFixed(1)} ms, ` +
+    `call ${(start - called).toFixed(1)} ms`;
+  // A resize shorter than the limit would pass even on a stopped JS thread.
+  expect(last - start > MAX_JS_GAP, `the resize was too short to measure: ${detail}`);
+  expect(gap < MAX_JS_GAP, detail);
+  return detail;
+}
+
+const checks: [name: string, check: () => Promise<string>][] = [
+  ["resize", resize],
+  ["typed error", typedError],
+  ["abort", abort],
+  ["free JS thread", freeJsThread],
+];
+
+/** Runs each check on this device and logs FERRUM_OK, or FERRUM_FAIL for each failure. */
+export async function runChecks(): Promise<CheckResult[]> {
+  const results: CheckResult[] = [];
+  // One at a time, so that no check disturbs the timing of another.
+  for (const [name, check] of checks) {
+    try {
+      results.push({ name, ok: true, detail: await check() });
+    } catch (error) {
+      results.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  const failures = results.filter((result) => !result.ok);
+  for (const { name, detail } of failures) console.log(`FERRUM_FAIL ${name}: ${detail}`);
+  if (failures.length === 0) console.log("FERRUM_OK");
+  return results;
+}
