@@ -1,3 +1,6 @@
+import { builtinModules } from "node:module";
+import { iosFrameworks } from "./ios-frameworks.ts";
+
 const pattern = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 const words = (text: string) => new Set(text.split(" "));
@@ -61,6 +64,14 @@ export function nameProblem(name: string, npmDependencies: string[]): string | n
   }
   if (name === "index" || name === "initialized") {
     return "The generated index.ts uses this name itself.";
+  }
+  if (builtinModules.includes(name)) {
+    return "Node has a built-in module with this name, and an import finds that one first.";
+  }
+  // The Rust code becomes <crate>.framework. The file system of macOS ignores
+  // case, so an include of <Security/Security.h> would search security.framework.
+  if (iosFrameworks.has(crate)) {
+    return `iOS has a framework with this name. Use a different name, such as my-${name}.`;
   }
   // The Rust code becomes lib<crate>.so.
   if (androidLibraries.has(crate)) return "Android has a system library with this name.";

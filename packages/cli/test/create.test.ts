@@ -75,6 +75,9 @@ test("rejects names that do not work, with the reason", (t) => {
     [/index\.ts/, "index initialized"],
     [/react-native/, "react-native react-native-image"],
     [/system library/, "log z c m android dl egl glesv2 camera2ndk binder-ndk"],
+    [/Node .*built-in/, "path crypto zlib events"],
+    [/iOS .*my-security/, "security"],
+    [/iOS .*framework/, "vision coredata swiftui avfoundation arkitcore"],
     [/React Native|Expo/, "expo yoga jsi hermes fbjni"],
   ];
 
@@ -93,7 +96,16 @@ test("rejects names that do not work, with the reason", (t) => {
 
 test("accepts names that only look like the others", (t) => {
   const parentDir = directory(t);
-  for (const name of ["image", "log-reader", "my-react", "expo-image", "interfaces", "a1-2b"]) {
+  // The framework of core-data is core_data.framework.
+  for (const name of [
+    "image",
+    "log-reader",
+    "my-react",
+    "expo-image",
+    "interfaces",
+    "a1-2b",
+    "core-data",
+  ]) {
     createModule({ name, parentDir });
   }
 });
@@ -162,7 +174,7 @@ test("ferrum create --local says what to change before sharing", (t) => {
 
 test("help and version", (t) => {
   const cwd = directory(t);
-  for (const args of [["--help"], ["-h"], ["create", "--help"], ["doctor", "--help"]]) {
+  for (const args of [["--help"], ["-h"], ["create", "--help"], ["record-build", "-h"], ["doctor", "--help"]]) {
     const { status, stdout, stderr } = ferrum(cwd, ...args);
     assert.equal(status, 0, args.join(" "));
     assert.match(stdout, /^Usage: ferrum create/);
