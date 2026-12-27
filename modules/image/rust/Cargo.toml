@@ -1,0 +1,21 @@
+[package]
+name = "ferrum_image"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+rn-ferrum = { path = "../../../crates/rn-ferrum" }
+uniffi = "=0.31"
+thiserror = "2"
+url = "2"
+tempfile = "3"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+fast_image_resize = { version = "6.2.0", features = ["image", "rayon"] }
+# The JPEG library of `image`, used directly for its strict mode.
+zune-jpeg = "0.5.5"
+
+[dev-dependencies]
+futures-executor = "0.3"

@@ -1,0 +1,326 @@
+use ferrum_image::{
+    resize_image, resize_image_file, ImageError, OutputFormat, ResizeOptions, ResizedImage,
+};
+use futures_executor::block_on;
+use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::codecs::png::{PngDecoder, PngEncoder};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, Rgb, RgbImage, RgbaImage};
+use std::io::Cursor;
+use std::path::Path;
+use tempfile::tempdir;
+
+fn options(max_width: u32, max_height: u32, format: OutputFormat) -> ResizeOptions {
+    ResizeOptions {
+        max_width,
+        max_height,
+        format,
+        quality: 80,
+    }
+}
+
+fn gradient(width: u32, height: u32) -> DynamicImage {
+    RgbImage::from_fn(width, height, |x, y| Rgb([x as u8, y as u8, (x ^ y) as u8])).into()
+}
+
+fn encode(image: &DynamicImage, format: ImageFormat) -> Vec<u8> {
+    let mut data = Cursor::new(Vec::new());
+    image.write_to(&mut data, format).unwrap();
+    data.into_inner()
+}
+
+fn jpeg(width: u32, height: u32) -> Vec<u8> {
+    encode(&gradient(width, height), ImageFormat::Jpeg)
+}
+
+fn transparent_png() -> Vec<u8> {
+    encode(&RgbaImage::new(64, 64).into(), ImageFormat::Png)
+}
+
+fn resize(data: Vec<u8>, options: ResizeOptions) -> Result<ResizedImage, ImageError> {
+    block_on(resize_image(data, options))
+}
+
+fn resize_file(input: &str, output: &Path) -> Result<ferrum_image::ImageSize, ImageError> {
+    block_on(resize_image_file(
+        input.to_owned(),
+        output.to_str().unwrap().to_owned(),
+        options(100, 100, OutputFormat::Jpeg),
+    ))
+}
+
+/// The size of the result, checked against the encoded bytes.
+fn fitted(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
+    let result = resize(
+        jpeg(width, height),
+        options(max_width, max_height, OutputFormat::Jpeg),
+    )
+    .unwrap();
+    let decoded = image::load_from_memory(&result.data).unwrap();
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (result.width, result.height)
+    );
+    (result.width, result.height)
+}
+
+#[test]
+fn fits_in_box_and_keeps_ratio() {
+    assert_eq!(fitted(4000, 3000, 800, 800), (800, 600));
+}
+
+#[test]
+fn does_not_enlarge() {
+    assert_eq!(fitted(100, 50, 800, 800), (100, 50));
+}
+
+#[test]
+fn thin_image_keeps_one_pixel() {
+    assert_eq!(fitted(4000, 1, 100, 100), (100, 1));
+}
+
+fn assert_invalid(options: ResizeOptions) {
+    // The data is not an image, so this also proves that options are checked first.
+    let result = resize(Vec::new(), options);
+    assert!(matches!(result, Err(ImageError::InvalidOptions { .. })));
+}
+
+#[test]
+fn rejects_zero_width() {
+    assert_invalid(options(0, 10, OutputFormat::Jpeg));
+}
+
+#[test]
+fn rejects_zero_height() {
+    assert_invalid(options(10, 0, OutputFormat::Jpeg));
+}
+
+#[test]
+fn rejects_size_over_16384() {
+    assert_invalid(options(16385, 10, OutputFormat::Jpeg));
+    assert_invalid(options(10, 16385, OutputFormat::Jpeg));
+}
+
+#[test]
+fn rejects_quality_0_and_101() {
+    for quality in [0, 101] {
+        assert_invalid(ResizeOptions {
+            quality,
+            ..options(10, 10, OutputFormat::Jpeg)
+        });
+    }
+}
+
+#[test]
+fn applies_exif_rotation() {
+    // An APP1 segment with one TIFF entry: orientation (0x0112) = 6.
+    let exif = [
+        0xFF, 0xE1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0,
+        0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut data = jpeg(40, 20);
+    data.splice(2..2, exif);
+    let result = resize(data, options(100, 100, OutputFormat::Jpeg)).unwrap();
+    assert_eq!((result.width, result.height), (20, 40));
+}
+
+#[test]
+fn transparent_png_to_jpeg_is_white() {
+    let result = resize(transparent_png(), options(32, 32, OutputFormat::Jpeg)).unwrap();
+    let decoded = image::load_from_memory(&result.data).unwrap().into_rgb8();
+    assert!(decoded.pixels().all(|p| p.0.iter().all(|&c| c >= 250)));
+}
+
+#[test]
+fn png_output_keeps_alpha() {
+    let result = resize(transparent_png(), options(32, 32, OutputFormat::Png)).unwrap();
+    let decoded = image::load_from_memory(&result.data).unwrap().into_rgba8();
+    assert_eq!(decoded.get_pixel(0, 0)[3], 0);
+}
+
+fn with_icc(mut encoder: impl ImageEncoder, profile: &[u8]) {
+    encoder.set_icc_profile(profile.to_vec()).unwrap();
+    let image = gradient(40, 20);
+    encoder
+        .write_image(image.as_bytes(), 40, 20, image.color().into())
+        .unwrap();
+}
+
+fn icc_of(data: &[u8]) -> Option<Vec<u8>> {
+    let data = Cursor::new(data);
+    if data.get_ref().starts_with(&[0xFF, 0xD8]) {
+        JpegDecoder::new(data).unwrap().icc_profile().unwrap()
+    } else {
+        PngDecoder::new(data).unwrap().icc_profile().unwrap()
+    }
+}
+
+#[test]
+fn keeps_icc_profile() {
+    let profile: Vec<u8> = (0..=255).collect();
+    let (mut from_jpeg, mut from_png) = (Vec::new(), Vec::new());
+    with_icc(JpegEncoder::new(&mut from_jpeg), &profile);
+    with_icc(PngEncoder::new(&mut from_png), &profile);
+    for input in [from_jpeg, from_png] {
+        for format in [OutputFormat::Jpeg, OutputFormat::Png] {
+            let result = resize(input.clone(), options(20, 20, format)).unwrap();
+            assert_eq!(icc_of(&result.data).as_ref(), Some(&profile));
+        }
+    }
+}
+
+/// A gray profile does not describe the RGB pixels of the output.
+#[test]
+fn drops_gray_icc_profile() {
+    let mut profile = vec![0; 128];
+    profile[16..20].copy_from_slice(b"GRAY");
+    let mut input = Vec::new();
+    let mut encoder = JpegEncoder::new(&mut input);
+    encoder.set_icc_profile(profile).unwrap();
+    encoder
+        .write_image(&[128; 64], 8, 8, image::ExtendedColorType::L8)
+        .unwrap();
+    let result = resize(input, options(8, 8, OutputFormat::Jpeg)).unwrap();
+    assert_eq!(icc_of(&result.data), None);
+}
+
+fn assert_too_large(data: Vec<u8>) {
+    let result = resize(data, options(10, 10, OutputFormat::Jpeg));
+    assert!(matches!(result, Err(ImageError::TooLarge)));
+}
+
+#[test]
+fn heic_is_unsupported() {
+    let mut data = b"\x00\x00\x00\x18ftypheic".to_vec();
+    data.resize(64, 0);
+    let result = resize(data, options(10, 10, OutputFormat::Jpeg));
+    assert!(matches!(result, Err(ImageError::UnsupportedFormat)));
+}
+
+#[test]
+fn empty_is_unsupported() {
+    let result = resize(Vec::new(), options(10, 10, OutputFormat::Jpeg));
+    assert!(matches!(result, Err(ImageError::UnsupportedFormat)));
+}
+
+#[test]
+fn truncated_jpeg_is_decode_error() {
+    let mut data = jpeg(200, 200);
+    data.truncate(data.len() / 2);
+    let result = resize(data, options(10, 10, OutputFormat::Jpeg));
+    assert!(matches!(result, Err(ImageError::Decode { .. })));
+}
+
+/// Phones append data such as a video after the end of the image.
+#[test]
+fn accepts_jpeg_with_trailing_data() {
+    let mut data = jpeg(40, 20);
+    data.extend([0x12; 1000]);
+    assert!(resize(data, options(20, 20, OutputFormat::Jpeg)).is_ok());
+}
+
+#[test]
+fn accepts_gray_jpeg() {
+    let gray = DynamicImage::from(image::GrayImage::new(40, 20));
+    let data = encode(&gray, ImageFormat::Jpeg);
+    let result = resize(data, options(20, 20, OutputFormat::Jpeg)).unwrap();
+    assert_eq!((result.width, result.height), (20, 10));
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    !data.iter().fold(!0, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |c, _| {
+            (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+        })
+    })
+}
+
+/// A PNG that declares a size but holds no pixels.
+fn png_header(width: u32, height: u32, color_type: u8) -> Vec<u8> {
+    let mut ihdr = b"IHDR".to_vec();
+    ihdr.extend(width.to_be_bytes());
+    ihdr.extend(height.to_be_bytes());
+    ihdr.extend([8, color_type, 0, 0, 0]);
+    let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+    for chunk in [ihdr.as_slice(), b"IDAT"] {
+        data.extend((chunk.len() as u32 - 4).to_be_bytes());
+        data.extend(chunk);
+        data.extend(crc32(chunk).to_be_bytes());
+    }
+    data
+}
+
+#[test]
+fn huge_image_is_too_large() {
+    assert_too_large(png_header(60000, 60000, 2));
+}
+
+/// 100 MiB as gray, but 300 MiB after the conversion to RGB.
+#[test]
+fn image_that_grows_past_the_limit_is_too_large() {
+    assert_too_large(png_header(10240, 10240, 0));
+}
+
+#[test]
+fn huge_jpeg_is_too_large() {
+    let mut data = jpeg(16, 16);
+    let frame = data.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    // Marker, length, precision, then height and width.
+    data[frame + 5..frame + 9].copy_from_slice(&[0xEA, 0x60, 0xEA, 0x60]);
+    assert_too_large(data);
+}
+
+fn assert_resized(path: &Path) {
+    let decoded = image::open(path).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (100, 50));
+}
+
+#[test]
+fn reads_percent_encoded_file_url() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("My Photo.jpg"), jpeg(200, 100)).unwrap();
+    let url = format!("file://{}/My%20Photo.jpg", dir.path().to_str().unwrap());
+    let output = dir.path().join("out.jpg");
+    let size = resize_file(&url, &output).unwrap();
+    assert_eq!((size.width, size.height), (100, 50));
+    assert_resized(&output);
+}
+
+#[test]
+fn reads_plain_path() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("My Photo.jpg");
+    std::fs::write(&input, jpeg(200, 100)).unwrap();
+    let output = dir.path().join("out.jpg");
+    resize_file(input.to_str().unwrap(), &output).unwrap();
+    assert_resized(&output);
+}
+
+#[test]
+fn missing_file_is_io_error() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("missing.jpg");
+    let result = resize_file(input.to_str().unwrap(), &dir.path().join("out.jpg"));
+    assert!(matches!(result, Err(ImageError::Io { .. })));
+}
+
+#[test]
+fn failed_resize_keeps_old_output() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("in.jpg");
+    let mut damaged = jpeg(200, 200);
+    damaged.truncate(damaged.len() / 2);
+    std::fs::write(&input, damaged).unwrap();
+    let output = dir.path().join("out.jpg");
+    std::fs::write(&output, b"old").unwrap();
+    assert!(resize_file(input.to_str().unwrap(), &output).is_err());
+    assert_eq!(std::fs::read(&output).unwrap(), b"old");
+}
+
+#[test]
+fn input_can_equal_output() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("photo.jpg");
+    std::fs::write(&path, jpeg(200, 100)).unwrap();
+    resize_file(path.to_str().unwrap(), &path).unwrap();
+    assert_resized(&path);
+}
