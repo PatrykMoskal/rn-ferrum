@@ -159,7 +159,8 @@ fn encode(
     let mut data = Vec::new();
     match options.format {
         OutputFormat::Jpeg => {
-            let encoder = JpegEncoder::new_with_quality(&mut data, options.quality);
+            // `check` limited the quality to 100, so it fits.
+            let encoder = JpegEncoder::new_with_quality(&mut data, options.quality as u8);
             write(on_white(image), encoder, icc_profile)?;
         }
         OutputFormat::Png => write(image, PngEncoder::new(&mut data), icc_profile)?,

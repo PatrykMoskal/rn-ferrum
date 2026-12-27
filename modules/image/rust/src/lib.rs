@@ -20,7 +20,9 @@ pub struct ResizeOptions {
     pub max_height: u32,
     pub format: OutputFormat,
     /// JPEG quality, 1 to 100. PNG output ignores it.
-    pub quality: u8,
+    // Wider than needed: the generated converter wraps a number that does not
+    // fit, so `u8` would turn 257 into 1 before the range check.
+    pub quality: u32,
 }
 
 #[derive(uniffi::Record)]

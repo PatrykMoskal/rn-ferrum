@@ -101,8 +101,8 @@ fn rejects_size_over_16384() {
 }
 
 #[test]
-fn rejects_quality_0_and_101() {
-    for quality in [0, 101] {
+fn rejects_quality_outside_1_to_100() {
+    for quality in [0, 101, 257] {
         assert_invalid(ResizeOptions {
             quality,
             ..options(10, 10, OutputFormat::Jpeg)

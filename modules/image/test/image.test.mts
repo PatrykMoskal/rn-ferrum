@@ -73,6 +73,10 @@ test("negative width rejects", async () => {
   await assert.rejects(image.resizeImage(png(4, 4), { ...options, maxWidth: -1 }), invalidOptions);
 });
 
+test("quality above the u8 range rejects", async () => {
+  await assert.rejects(image.resizeImage(png(4, 4), { ...options, quality: 257 }), invalidOptions);
+});
+
 test("damaged input rejects", async () => {
   const damaged = new Uint8Array([1, 2, 3, 4]).buffer;
 
