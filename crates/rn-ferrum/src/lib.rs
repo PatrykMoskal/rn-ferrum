@@ -15,7 +15,9 @@ use std::thread::available_parallelism;
 pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
-    /// Returns `true` after the future from [`run`] was dropped.
+    /// Returns `true` when nobody waits for the result any more: the future
+    /// from [`run`] was dropped, or it returned the result already. So a clone
+    /// that outlives the work also reports `true` after a normal end.
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
@@ -36,6 +38,11 @@ fn pool() -> &'static ThreadPool {
         let cores = available_parallelism().map_or(1, NonZeroUsize::get);
         ThreadPoolBuilder::new()
             .num_threads(cores.saturating_sub(1).max(1))
+            // `run` catches panics in the work. What arrives here is a panic in
+            // the `Drop` of a value that nobody waits for: a cancelled closure
+            // or its result. Without a handler, rayon aborts the process.
+            // `forget`, because the drop of the payload could panic again.
+            .panic_handler(std::mem::forget)
             .build()
             .expect("failed to start the rn-ferrum thread pool")
     });
@@ -50,7 +57,8 @@ fn pool() -> &'static ThreadPool {
 ///
 /// # Panics
 ///
-/// A panic in `work` continues in the caller.
+/// A panic in `work` continues in the caller. If the caller dropped the future,
+/// a panic in the `Drop` of `work` or of its result has no effect.
 pub async fn run<T, F>(work: F) -> T
 where
     F: FnOnce(CancelToken) -> T + Send + 'static,
@@ -64,7 +72,7 @@ where
         if token.is_cancelled() {
             return;
         }
-        // A panic that reaches rayon aborts the process, so catch it here.
+        // Give the panic to the caller. The pool would discard it.
         let result = catch_unwind(AssertUnwindSafe(|| work(token)));
         // The send fails only if the caller dropped the future.
         let _ = sender.send(result);
@@ -82,14 +90,16 @@ mod tests {
     use futures_executor::block_on;
     use std::future::Future;
     use std::panic::catch_unwind;
-    use std::pin::pin;
-    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::pin::{pin, Pin};
+    use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
     use std::sync::{Arc, Barrier, Mutex, MutexGuard, PoisonError};
     use std::task::{Context, Waker};
     use std::thread;
     use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(10);
+
+    type Blocker = Pin<Box<dyn Future<Output = ()>>>;
 
     /// The pool is shared by the whole process, so the tests take turns.
     /// Without this, the test that fills all workers could stall the others.
@@ -99,9 +109,41 @@ mod tests {
     }
 
     /// Polls a future one time, which is enough to queue its work.
-    fn start(future: std::pin::Pin<&mut impl Future>) {
+    fn start(future: Pin<&mut (impl Future + ?Sized)>) {
         let mut context = Context::from_waker(Waker::noop());
         assert!(future.poll(&mut context).is_pending());
+    }
+
+    /// Keeps every worker busy until the barrier opens. This works only if no
+    /// worker was lost before.
+    fn occupy_all_workers() -> (Vec<Blocker>, Arc<Barrier>) {
+        let workers = pool().current_num_threads();
+        let started = Arc::new(Barrier::new(workers + 1));
+        let release = Arc::new(Barrier::new(workers + 1));
+        let mut blockers: Vec<Blocker> = (0..workers)
+            .map(|_| {
+                let (started, release) = (started.clone(), release.clone());
+                Box::pin(run(move |_| {
+                    started.wait();
+                    release.wait();
+                })) as Blocker
+            })
+            .collect();
+        for blocker in &mut blockers {
+            start(blocker.as_mut());
+        }
+        started.wait();
+        (blockers, release)
+    }
+
+    /// Reports its drop, then panics.
+    struct PanicOnDrop(Sender<()>);
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            self.0.send(()).unwrap();
+            panic!("panic in drop");
+        }
     }
 
     #[test]
@@ -148,22 +190,7 @@ mod tests {
     #[test]
     fn drop_skips_queued_work() {
         let _pool = exclusive_pool();
-        let workers = pool().current_num_threads();
-        let started = Arc::new(Barrier::new(workers + 1));
-        let release = Arc::new(Barrier::new(workers + 1));
-        let mut blockers: Vec<_> = (0..workers)
-            .map(|_| {
-                let (started, release) = (started.clone(), release.clone());
-                Box::pin(run(move |_| {
-                    started.wait();
-                    release.wait();
-                }))
-            })
-            .collect();
-        for blocker in &mut blockers {
-            start(blocker.as_mut());
-        }
-        started.wait();
+        let (blockers, release) = occupy_all_workers();
 
         let (ran_tx, ran_rx) = channel();
         {
@@ -180,5 +207,64 @@ mod tests {
             ran_rx.recv_timeout(TIMEOUT),
             Err(RecvTimeoutError::Disconnected)
         );
+    }
+
+    /// Without protection, these two panics abort the whole test process.
+    #[test]
+    fn panic_in_drop_of_a_cancelled_closure_is_contained() {
+        let _pool = exclusive_pool();
+        let (blockers, release) = occupy_all_workers();
+        let (dropped_tx, dropped_rx) = channel();
+        let captured = PanicOnDrop(dropped_tx);
+        {
+            let queued = pin!(run(move |_| {
+                let _captured = &captured;
+            }));
+            start(queued);
+        }
+        release.wait();
+        assert_eq!(dropped_rx.recv_timeout(TIMEOUT), Ok(()));
+        for blocker in blockers {
+            block_on(blocker);
+        }
+        assert_all_workers_alive();
+    }
+
+    #[test]
+    fn panic_in_drop_of_an_unreceived_result_is_contained() {
+        let _pool = exclusive_pool();
+        let (started_tx, started_rx) = channel();
+        let (finish_tx, finish_rx) = channel();
+        let (dropped_tx, dropped_rx) = channel();
+        {
+            let future = pin!(run(move |_| {
+                started_tx.send(()).unwrap();
+                finish_rx.recv_timeout(TIMEOUT).unwrap();
+                PanicOnDrop(dropped_tx)
+            }));
+            start(future);
+            started_rx.recv_timeout(TIMEOUT).unwrap();
+        } // The future is dropped here, so nobody receives the result.
+        finish_tx.send(()).unwrap();
+        assert_eq!(dropped_rx.recv_timeout(TIMEOUT), Ok(()));
+        assert_all_workers_alive();
+    }
+
+    fn assert_all_workers_alive() {
+        let (blockers, release) = occupy_all_workers();
+        release.wait();
+        for blocker in blockers {
+            block_on(blocker);
+        }
+    }
+
+    #[test]
+    fn a_kept_token_reports_true_after_the_result() {
+        let _pool = exclusive_pool();
+        let token = block_on(run(|token| {
+            assert!(!token.is_cancelled());
+            token
+        }));
+        assert!(token.is_cancelled());
     }
 }
