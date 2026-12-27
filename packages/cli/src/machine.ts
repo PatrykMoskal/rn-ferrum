@@ -14,8 +14,12 @@ export interface Machine {
   readFile(path: string): string | null;               // null: no such file
 }
 
-/** `timeout` is in milliseconds. A command that takes longer counts as failed. */
-export function thisMachine(timeout = 30_000): Machine {
+/**
+ * `cwd` is the directory for the commands. `timeout` is in milliseconds. A
+ * command that takes longer counts as failed.
+ */
+export function thisMachine(options: { cwd?: string; timeout?: number } = {}): Machine {
+  const { cwd, timeout = 30_000 } = options;
   return {
     platform: process.platform,
     arch: process.arch,
@@ -24,9 +28,11 @@ export function thisMachine(timeout = 30_000): Machine {
     run: (command, args) =>
       orNull(() =>
         execFileSync(command, args, {
+          cwd,
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           // rustup must not install the toolchain of a rust-toolchain.toml.
+          // rustup before 1.28.1 ignores this variable, see doctor-rust.ts.
           env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" },
           timeout,
           killSignal: "SIGKILL",

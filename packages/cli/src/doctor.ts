@@ -16,7 +16,7 @@ export function checkMachine(machine: Machine, platforms?: Platform[]): CheckRes
 
   const mac = machine.platform === "darwin";
   const wanted = platforms ?? (mac ? ["ios", "android"] : ["android"]);
-  const results = [checkNode(machine.nodeVersion), ...checkRust(machine, wanted)];
+  const results = [checkNode(machine.nodeVersion), checkBun(machine), ...checkRust(machine, wanted)];
   if (wanted.includes("android")) results.push(...checkAndroid(machine));
   if (wanted.includes("ios")) results.push(...(mac ? checkXcode(machine) : [needsMac]));
   return results;
@@ -25,6 +25,11 @@ export function checkMachine(machine: Machine, platforms?: Platform[]): CheckRes
 function checkNode(version: string): CheckResult {
   const wanted = `Node ${minNode.join(".")} or later`;
   return check(wanted, atLeast(version, minNode), `Install ${wanted}. This is Node ${version}.`);
+}
+
+function checkBun(machine: Machine): CheckResult {
+  const ok = machine.run("bun", ["--version"]) !== null;
+  return check("Bun", ok, "Install Bun: https://bun.sh");
 }
 
 const needsMac = check("macOS", false, "Use a Mac. Builds for iOS need Xcode, which needs macOS.");

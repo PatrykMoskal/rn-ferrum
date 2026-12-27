@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { CheckResult } from "../dist/check.js";
 import { checkMachine } from "../dist/doctor.js";
 import { thisMachine, type Machine } from "../dist/machine.js";
-import { cli, directory } from "./support.ts";
+import { cli, directory, writeFiles } from "./support.ts";
 
 const sdk = "/sdk";
 const home = "/home/me";
@@ -25,6 +25,7 @@ const commands: Record<string, string> = {
   [`rustc +${toolchain} --version`]: "rustc 1.90.0 (1159e78c4 2025-09-14)\n",
   [`cargo +${toolchain} ndk --version`]: "cargo-ndk 4.1.2",
   [targetList]: targets.join("\n") + "\n",
+  "bun --version": "1.4.4",
   "which cargo": "/home/me/.cargo/bin/cargo",
   "xcodebuild -version": "Xcode 27.0",
   "pod --version": "1.16.2",
@@ -82,7 +83,7 @@ const names = (results: CheckResult[]) => results.map((result) => result.name);
 test("complete Mac passes all checks", () => {
   const results = checkMachine(fakeMachine());
   assert.deepEqual(failed(results), []);
-  assert.equal(results.length, 12);
+  assert.equal(results.length, 13);
 });
 
 test("Mac with an Intel processor needs the Intel simulator target", () => {
@@ -102,6 +103,11 @@ test("missing Rust target", () => {
   const installed = targets.filter((target) => target !== "aarch64-linux-android").join("\n");
   const machine = fakeMachine({ commands: { [targetList]: installed } });
   assert.equal(onlyFailure(machine).fix, "rustup target add aarch64-linux-android");
+});
+
+test("missing Bun", () => {
+  const machine = fakeMachine({ commands: { "bun --version": null } });
+  assert.match(onlyFailure(machine).fix!, /https:\/\/bun\.sh/);
 });
 
 test("missing cargo-ndk", () => {
@@ -147,6 +153,14 @@ test("Rust from Homebrew, before rustup in PATH", () => {
 
 test("the directory asks for a toolchain that is not installed", () => {
   assert.match(rustupFix({ [rustup]: `${toolchain} (default)\n` }), /rustup toolchain install/);
+});
+
+test("rustup before 1.28", () => {
+  // The output of `list_toolchains` in rustup 1.24.3 to 1.27.1.
+  for (const status of ["(default)", "(default) (override)", "(override)"]) {
+    const fix = rustupFix({ [rustup]: `1.70.0-x\n${toolchain} ${status}\n` });
+    assert.match(fix, /rustup 1\.28 or later.*rustup self update/);
+  }
 });
 
 test("ANDROID_HOME points to a missing directory", () => {
@@ -241,7 +255,7 @@ test("Linux skips Xcode and iOS targets", () => {
   });
   const results = checkMachine(machine);
   assert.deepEqual(failed(results), []);
-  assert.equal(results.length, 8);
+  assert.equal(results.length, 9);
 });
 
 test("--ios and --android limit the checks", () => {
@@ -249,6 +263,7 @@ test("--ios and --android limit the checks", () => {
   const android = names(checkMachine(fakeMachine(), ["android"]));
   assert.deepEqual(ios, [
     "Node 22.13 or later",
+    "Bun",
     "Rust from rustup",
     "Rust 1.88 or later",
     "Rust target aarch64-apple-ios",
@@ -258,6 +273,7 @@ test("--ios and --android limit the checks", () => {
   ]);
   assert.deepEqual(android, [
     "Node 22.13 or later",
+    "Bun",
     "Rust from rustup",
     "Rust 1.88 or later",
     "Rust target aarch64-linux-android",
@@ -294,20 +310,35 @@ test("the real machine gives null and does not use a shell", (t) => {
 test("a stuck command gives null", () => {
   const stuck = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
   const start = performance.now();
-  assert.equal(thisMachine(500).run(process.execPath, ["-e", stuck]), null);
+  assert.equal(thisMachine({ timeout: 500 }).run(process.execPath, ["-e", stuck]), null);
   assert.ok(performance.now() - start < 10_000);
 });
 
-/** Runs `ferrum doctor` with only the given shell scripts in PATH. */
+/** Runs `ferrum doctor` in `bin`, with only the given shell scripts in PATH. */
 function doctor(bin: string, scripts: Record<string, string>, ...args: string[]) {
   for (const [name, body] of Object.entries(scripts)) {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   }
   return spawnSync(process.execPath, [cli, "doctor", ...args], {
+    cwd: bin,
     env: { PATH: bin },
     encoding: "utf8",
   });
 }
+
+test("ferrum doctor uses the toolchain of rust/ in a module", (t) => {
+  const module = directory(t);
+  const logDirectory = `pwd -P >> "${join(module, "log")}"`;
+  const log = () => new Set(readFileSync(join(module, "log"), "utf8").trim().split("\n"));
+  const rust = join(realpathSync(module), "rust");
+
+  doctor(module, { rustup: logDirectory });
+  assert.deepEqual([...log()], [realpathSync(module)]);
+
+  writeFiles(module, { "rust/Cargo.toml": "", log: "" });
+  doctor(module, { rustup: logDirectory });
+  assert.deepEqual([...log()], [rust]);
+});
 
 test("ferrum doctor prints the fixes and exits with code 1", (t) => {
   const { status, stdout } = doctor(directory(t), {});

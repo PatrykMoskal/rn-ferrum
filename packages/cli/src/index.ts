@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { relative } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { cliVersion, createModule } from "./create.ts";
 import { checkMachine } from "./doctor.ts";
@@ -45,9 +46,11 @@ try {
 
 function main([name, ...args]: string[]): void {
   const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
+  // After the platform, the options belong to the build command.
+  const own = name === "record-build" ? args.slice(0, 1) : args;
   if (name === "--version") {
     console.log(cliVersion);
-  } else if (isHelp(name) || (name !== "record-build" && args.some(isHelp))) {
+  } else if ([name, ...own].some(isHelp)) {
     console.log(usage);
   } else if (name !== undefined && Object.hasOwn(commands, name)) {
     commands[name]!(args);
@@ -82,7 +85,11 @@ function doctor(args: string[]): void {
     options: { ios: { type: "boolean" }, android: { type: "boolean" } },
   });
   const platforms = (["ios", "android"] as Platform[]).filter((platform) => values[platform]);
-  const results = checkMachine(thisMachine(), platforms.length > 0 ? platforms : undefined);
+  // A build runs cargo in rust/. That directory can have its own toolchain.
+  const inModule = existsSync(join("rust", "Cargo.toml"));
+  if (inModule) console.log("Checks the tools for rust/. Run the fixes in that directory.");
+  const machine = thisMachine({ cwd: inModule ? "rust" : undefined });
+  const results = checkMachine(machine, platforms.length > 0 ? platforms : undefined);
   for (const { name, ok, fix } of results) {
     console.log(`${ok ? "ok  " : "fail"}  ${name}`);
     if (!ok) {

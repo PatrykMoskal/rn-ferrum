@@ -43,7 +43,14 @@ export function checkRust(machine: Machine, platforms: Platform[]): CheckResult[
   return results;
 }
 
-/** The rustup toolchain that `cargo` uses in this directory. */
+/**
+ * The rustup toolchain that `cargo` uses in the directory of `machine`.
+ *
+ * `rustup toolchain list` names no toolchain, but it installs nothing (read in
+ * the source of rustup 1.24.3 to 1.29.0): up to 1.28.0 it only looks for the
+ * toolchain, and later versions obey RUSTUP_AUTO_INSTALL=0. `rustup --version`
+ * is not safe: before 1.28 it installs the toolchain and ignores the variable.
+ */
 function findToolchain(machine: Machine): { name: string } | { fix: string } {
   const toolchains = machine.run("rustup", ["toolchain", "list"]);
   const cargo = machine.run("which", ["cargo"])?.trim();
@@ -53,13 +60,16 @@ function findToolchain(machine: Machine): { name: string } | { fix: string } {
   if (toolchains === null) {
     return { fix: cargo ? `${notFromRustup}. ${installRust}` : installRust };
   }
-  // rustup before 1.28 writes "override" and not "active".
-  const name = /^(\S+) \(.*\b(?:active|override)\b/m.exec(toolchains)?.[1];
+  // rustup 1.28 and later write "active" for the toolchain of the directory. An
+  // older one writes only "(default)" or "(override)", and a missing toolchain
+  // looks like "(default)" too. So the fix has to name both reasons.
+  const name = /^(\S+) \(active\b/m.exec(toolchains)?.[1];
   if (name === undefined) {
     return {
       fix:
-        "No installed toolchain is active in this directory. Run: rustup toolchain install. " +
-        "If that is not a command of your rustup, run first: rustup self update",
+        "rustup names no active toolchain. This needs rustup 1.28 or later. Run: rustup self update. " +
+        "If the check still fails, the directory asks for a toolchain that is not installed. " +
+        "Run: rustup toolchain install",
     };
   }
   // Only the cargo of rustup accepts `+toolchain`.
