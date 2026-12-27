@@ -1,0 +1,10 @@
+[package]
+name = "ferrum_add"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+uniffi = "=0.31"

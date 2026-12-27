@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
+import * as image from "../.ferrum/node/ferrum_image.ts";
+
+const { ImageError, ImageError_Tags, OutputFormat } = image;
+
+function chunk(type: string, data: Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const out = Buffer.alloc(body.length + 8);
+  out.writeUInt32BE(data.length, 0);
+  body.copy(out, 4);
+  out.writeUInt32BE(crc32(body), body.length + 4);
+  return out;
+}
+
+/** An 8-bit RGB gradient, returned in an ArrayBuffer of its own. */
+function png(width: number, height: number): ArrayBuffer {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2], 8); // bit depth, color type RGB
+
+  const stride = 1 + width * 3; // each row starts with its filter type, 0
+  const rows = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      rows.set([x & 255, y & 255, (x + y) & 255], y * stride + 1 + x * 3);
+    }
+  }
+
+  const file = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows, { level: 1 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return new Uint8Array(file).buffer;
+}
+
+const options = { maxWidth: 80, maxHeight: 80, format: OutputFormat.Png, quality: 80 };
+
+const invalidOptions = (e: unknown) => ImageError.InvalidOptions.instanceOf(e);
+
+test("resizes PNG bytes", async () => {
+  const result = await image.resizeImage(png(400, 300), options);
+
+  assert.equal(result.width, 80);
+  assert.equal(result.height, 60);
+  assert.ok(result.data instanceof ArrayBuffer);
+});
+
+test("resizes a file", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ferrum-image-"));
+  const input = join(directory, "in.png");
+  const output = join(directory, "out.jpg");
+  writeFileSync(input, new Uint8Array(png(400, 300)));
+
+  const size = await image.resizeImageFile(input, output, {
+    ...options,
+    format: OutputFormat.Jpeg,
+  });
+
+  assert.equal(size.width, 80);
+  assert.equal(size.height, 60);
+  assert.equal(readFileSync(output).subarray(0, 2).toString("hex"), "ffd8");
+});
+
+test("negative width rejects", async () => {
+  await assert.rejects(image.resizeImage(png(4, 4), { ...options, maxWidth: -1 }), invalidOptions);
+});
+
+test("damaged input rejects", async () => {
+  const damaged = new Uint8Array([1, 2, 3, 4]).buffer;
+
+  await assert.rejects(image.resizeImage(damaged, options), (e: unknown) => {
+    assert.ok(ImageError.instanceOf(e));
+    assert.equal(e.tag, ImageError_Tags.UnsupportedFormat);
+    return true;
+  });
+});
+
+test("abort rejects", async () => {
+  const controller = new AbortController();
+  const result = image.resizeImage(png(400, 300), options, { signal: controller.signal });
+  controller.abort();
+
+  await assert.rejects(result, { name: "AbortError" });
+});
+
+test("JS thread stays free", async () => {
+  const input = png(4000, 3000);
+  const result = image.resizeImage(input, options);
+
+  // Timed from here: the call above copies the input on the JS thread.
+  const start = performance.now();
+  let last = start;
+  let largestGap = 0;
+  const tick = () => {
+    const now = performance.now();
+    largestGap = Math.max(largestGap, now - last);
+    last = now;
+  };
+  const timer = setInterval(tick, 1);
+  try {
+    await result;
+  } finally {
+    clearInterval(timer);
+    tick();
+  }
+
+  // A fast resize would prove nothing.
+  assert.ok(last - start > 100, `the resize took only ${last - start} ms`);
+  assert.ok(largestGap < 50, `the JS thread stopped for ${largestGap} ms`);
+});

@@ -1,0 +1,36 @@
+{
+  "name": "rn-ferrum-image",
+  "version": "0.1.0",
+  "description": "Resize JPEG and PNG images in React Native with Rust",
+  "license": "UNLICENSED",
+  "author": "Patryk Moskal",
+  "homepage": "https://github.com/OWNER/rn-ferrum",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/rn-ferrum.git",
+    "directory": "modules/image"
+  },
+  "main": "./src/index.tsx",
+  "types": "./src/index.tsx",
+  "react-native": "./src/index.tsx",
+  "files": ["src", "ios", "android", "*.podspec"],
+  "scripts": {
+    "build:ios": "ubrn build jsi2 ios --config ubrn.config.yaml --and-generate --release",
+    "build:android": "ubrn build jsi2 android --config ubrn.config.yaml --and-generate --release",
+    "test": "cargo test --manifest-path rust/Cargo.toml && ferrum node-bindings && tsx --test test/*.test.mts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ubjs/core": "0.31.0-8"
+  },
+  "peerDependencies": {
+    "@ubjs/react-native": "0.31.0-8"
+  },
+  "devDependencies": {
+    "@ubjs/node": "0.31.0-8",
+    "rn-ferrum": "workspace:*",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "uniffi-bindgen-react-native": "0.31.0-8"
+  }
+}

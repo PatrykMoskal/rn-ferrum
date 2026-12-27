@@ -1,0 +1,27 @@
+{
+  "name": "rn-ferrum",
+  "version": "0.1.0",
+  "description": "Command line tool for React Native modules written in Rust",
+  "license": "UNLICENSED",
+  "type": "module",
+  "bin": {
+    "ferrum": "dist/index.js"
+  },
+  "files": ["dist"],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/index.js",
+    "test": "tsx --test test/*.test.ts",
+    "prepare": "bun run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@ubjs/core": "0.31.0-8",
+    "@ubjs/node": "0.31.0-8",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "uniffi-bindgen-react-native": "0.31.0-8"
+  }
+}

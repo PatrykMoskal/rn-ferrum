@@ -1,0 +1,9 @@
+{
+  "name": "rn-ferrum-workspace",
+  "private": true,
+  "workspaces": ["packages/*", "modules/*", "examples/*"],
+  "overrides": {
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  }
+}
