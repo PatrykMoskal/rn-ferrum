@@ -7,3 +7,5 @@ dist/
 *.tgz
 .superpowers/
 modules/*/android/build/
+modules/*/android/.cxx/
+modules/*/android/.gradle/

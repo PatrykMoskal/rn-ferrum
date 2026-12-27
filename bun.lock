@@ -41,6 +41,8 @@
       "devDependencies": {
         "@ubjs/node": "0.31.0-8",
         "@ubjs/react-native": "0.31.0-8",
+        "react": "19.3.0",
+        "react-native": "0.88.2",
         "rn-ferrum": "workspace:*",
         "tsx": "^4.23.16",
         "typescript": "^7.1.2",

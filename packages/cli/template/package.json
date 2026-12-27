@@ -12,12 +12,22 @@
   "main": "./src/index.tsx",
   "types": "./src/index.tsx",
   "react-native": "./src/index.tsx",
-  "files": ["src", "ios", "android", "!android/build", "*.podspec"],
+  "files": [
+    "src",
+    "ios",
+    "android",
+    "!android/build",
+    "!android/.cxx",
+    "!android/.gradle",
+    "!**/*.tgz",
+    "*.podspec"
+  ],
   "scripts": {
-    "build:ios": "ubrn build jsi2 ios --config ubrn.config.yaml --and-generate --release",
-    "build:android": "ubrn build jsi2 android --config ubrn.config.yaml --and-generate --release",
+    "build:ios": "ferrum record-build ios ubrn build jsi2 ios --config ubrn.config.yaml --and-generate --release",
+    "build:android": "ferrum record-build android ubrn build jsi2 android --config ubrn.config.yaml --and-generate --release",
     "test": "cargo test --manifest-path rust/Cargo.toml && ferrum node-bindings && tsx --test test/*.test.mts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepack": "ferrum check-package"
   },
   "dependencies": {
     "@ubjs/core": "0.31.0-8"
@@ -28,6 +38,8 @@
   "devDependencies": {
     "@ubjs/node": "0.31.0-8",
     "@ubjs/react-native": "0.31.0-8",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
     "rn-ferrum": "{{cliDependency}}",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
