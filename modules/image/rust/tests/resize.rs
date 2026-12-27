@@ -5,7 +5,9 @@ use futures_executor::block_on;
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::codecs::png::{PngDecoder, PngEncoder};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, Rgb, RgbImage, RgbaImage};
+use std::fs::Permissions;
 use std::io::Cursor;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -323,4 +325,68 @@ fn input_can_equal_output() {
     std::fs::write(&path, jpeg(200, 100)).unwrap();
     resize_file(path.to_str().unwrap(), &path).unwrap();
     assert_resized(&path);
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn replaced_file_keeps_its_permissions() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("photo.jpg");
+    std::fs::write(&path, jpeg(200, 100)).unwrap();
+    for expected in [0o640, 0o604] {
+        std::fs::set_permissions(&path, Permissions::from_mode(expected)).unwrap();
+        resize_file(path.to_str().unwrap(), &path).unwrap();
+        assert_eq!(mode(&path), expected);
+    }
+}
+
+#[test]
+fn new_file_gets_the_default_permissions() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("in.jpg");
+    // The standard library applies the umask of this process.
+    std::fs::write(&input, jpeg(200, 100)).unwrap();
+    let output = dir.path().join("out.jpg");
+    resize_file(input.to_str().unwrap(), &output).unwrap();
+    assert_eq!(mode(&output), mode(&input) & 0o644);
+}
+
+#[test]
+fn other_url_schemes_are_io_errors() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("photo.jpg");
+    std::fs::write(&file, jpeg(200, 100)).unwrap();
+    let file = file.to_str().unwrap();
+    for (url, scheme) in [
+        ("content://media/external/images/1", "content"),
+        ("ph://9F983DBA-EC35-42B8-8773-B597CF782EDD/L0/001", "ph"),
+        ("http://example.com/photo.jpg", "http"),
+        ("assets-library://asset/asset.JPG", "assets-library"),
+    ] {
+        for (input, output) in [(url, file), (file, url)] {
+            match resize_file(input, Path::new(output)) {
+                Err(ImageError::Io { reason }) => assert_eq!(
+                    reason,
+                    format!("{scheme}:// is not supported, only paths and file:// URLs work")
+                ),
+                other => panic!("{input} -> {output}: {:?}", other.map(|size| size.width)),
+            }
+        }
+    }
+}
+
+#[test]
+fn path_can_contain_a_colon() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("a:")).unwrap();
+    for name in ["10:30.jpg", "content:1.jpg", "a://photo.jpg"] {
+        let input = dir.path().join(name);
+        std::fs::write(&input, jpeg(200, 100)).unwrap();
+        let output = dir.path().join("out:1.jpg");
+        resize_file(input.to_str().unwrap(), &output).unwrap();
+        assert_resized(&output);
+    }
 }
