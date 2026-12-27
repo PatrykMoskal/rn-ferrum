@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
@@ -46,7 +47,13 @@ function hostLibrary(rustDir: string): string {
     execFileSync(
       "cargo",
       ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+      {
+        // So that cargo reads the toolchain file and the config of the module.
+        // Without the directory, cargo itself reports the missing manifest.
+        cwd: existsSync(rustDir) ? rustDir : undefined,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "inherit"],
+      },
     ),
   );
   // In a workspace, the metadata also lists the other members.

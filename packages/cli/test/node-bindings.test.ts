@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -31,4 +31,19 @@ test("a crate without a cdylib names the missing line", () => {
   writeFileSync(join(moduleDir, "rust", "src", "lib.rs"), "");
 
   assert.throws(() => nodeBindings(moduleDir), /crate-type = \["lib", "cdylib"\]/);
+});
+
+test("uses the cargo config in the Rust directory", () => {
+  const moduleDir = mkdtempSync(join(tmpdir(), "ferrum-"));
+  cpSync(fixture, join(moduleDir, "rust"), { recursive: true });
+  mkdirSync(join(moduleDir, "rust", ".cargo"));
+  writeFileSync(
+    join(moduleDir, "rust", ".cargo", "config.toml"),
+    '[build]\ntarget-dir = "elsewhere"\n',
+  );
+  symlinkSync(nodeModules, join(moduleDir, "node_modules"), "dir");
+
+  nodeBindings(moduleDir);
+
+  assert.ok(existsSync(join(moduleDir, ".ferrum", "node", "ferrum_add.ts")));
 });

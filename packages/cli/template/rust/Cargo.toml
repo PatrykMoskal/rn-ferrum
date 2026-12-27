@@ -1,0 +1,12 @@
+[package]
+name = "{{crate}}"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+rn-ferrum = {{runtimeDependency}}
+uniffi = "=0.31"
+thiserror = "2"
