@@ -5,6 +5,7 @@
 // - Each Rust and TypeScript example is in one file of examples/guide, with the
 //   same lines. `bun run check` compiles or typechecks all of these files, and
 //   the tests run most of them. No example ends in the middle of a block.
+// - Each code block has a known language, so no example misses the check above.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,25 +25,47 @@ const examples = ["rust/src", "app", "test"]
   .flatMap((directory) => files(`examples/guide/${directory}`))
   .map((path) => ({ extension: extname(path), text: `\n${read(path)}` }));
 const extensions = { rust: [".rs"], ts: [".ts", ".mts", ".tsx"], tsx: [".tsx"] };
+/** Blocks that are not in a file of examples/guide. */
+const otherLanguages = ["mermaid", "properties", "sh", "text"];
 
 /** The template has the names of the module in the examples. */
 const readDocument = (path) =>
   read(path).replaceAll("{{name}}", "my-native").replaceAll("{{crate}}", "my_native");
-const withoutCode = (text) => text.replace(/^```.*?^```$/gms, "");
+
+/** Separates code blocks from the text. A block can be in a list, with spaces before it. */
+function parse(document) {
+  const blocks = [];
+  const text = [];
+  let block;
+  for (const line of document.split("\n")) {
+    const [, indent, marks, language] = /^(\s*(?:>\s*)*)(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (block && marks === block.marks && language.trim() === "") {
+      blocks.push(block);
+      block = undefined;
+    } else if (block) {
+      block.code += `${line.startsWith(block.indent) ? line.slice(block.indent.length) : line}\n`;
+    } else if (marks) {
+      block = { indent, marks, language: language.trim(), code: "" };
+    } else {
+      text.push(line);
+    }
+  }
+  return { blocks, text: text.join("\n"), open: block };
+}
 
 /** The anchors that GitHub makes from the headings. */
 const anchors = (path) =>
-  [...withoutCode(readFileSync(path, "utf8")).matchAll(/^#+ (.*)$/gm)].map(([, heading]) =>
+  [...parse(readFileSync(path, "utf8")).text.matchAll(/^#+ (.*)$/gm)].map(([, heading]) =>
     heading.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replaceAll(" ", "-"),
   );
 
 const problems = [];
 for (const path of documents) {
   const report = (problem) => problems.push(`${path}: ${problem}`);
-  const text = readDocument(path);
+  const { blocks, text, open } = parse(readDocument(path));
   const directory = join(repo, dirname(path));
 
-  for (const [, link] of withoutCode(text).matchAll(/\]\(([^)\s]+)\)/g)) {
+  for (const [, link] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
     if (/^https?:/.test(link)) continue;
     const [file, anchor] = link.split("#");
     const target = file ? resolve(directory, file) : join(repo, path);
@@ -52,7 +75,13 @@ for (const path of documents) {
     else if (anchor && !anchors(target).includes(anchor)) report(`${link} has no such heading`);
   }
 
-  for (const [, language, code] of text.matchAll(/^```(rust|tsx?)\n(.*?)^```$/gms)) {
+  if (open) report(`this code block has no end:\n${open.code}`);
+  for (const { language, code } of blocks) {
+    if (otherLanguages.includes(language)) continue;
+    if (!Object.hasOwn(extensions, language)) {
+      report(`"${language}" is not a language that this script knows:\n${code}`);
+      continue;
+    }
     const isExample = ({ extension, text }) =>
       extensions[language].includes(extension) && text.includes(`\n${code}`);
     if (!examples.some(isExample)) {
