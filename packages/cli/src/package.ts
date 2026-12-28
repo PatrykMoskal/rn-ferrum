@@ -158,14 +158,19 @@ export function checkPackage(moduleDir: string): string[] {
     }
     const output = hashFiles(root, codeOutput(library, platform));
     const problem = recordProblem(root, platform, { ...sources, ...output });
-    if (problem) problems.push(`${problem} ${runScript(platform)}`);
+    if (problem) {
+      problems.push(`${problem} ${runScript(platform)}`);
+      // The new build can remove the paths too.
+      continue;
+    }
     const found = findPath(root, crate, Object.keys(output));
     if (found) {
       const [file, path] = found;
       problems.push(
         `${file} contains the path ${path}, which names a directory of this computer. ` +
-          `Run \`cargo clean\` in rust/. ${runScript(platform)} If the path is still there, ` +
-          "look for `env!` in the Rust code, or for a build script that writes the path.",
+          `Run \`cargo clean\` in rust/, and then the script build:${platform}. ` +
+          "If the path is still there, look for `env!` in the Rust code, or for a build script " +
+          "that writes the path.",
       );
     }
   }
