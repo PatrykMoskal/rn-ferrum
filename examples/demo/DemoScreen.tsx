@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Image, ScrollView, StyleSheet, Text, View } from "react-native";
-import { runBenchmark, type BenchmarkResult } from "./benchmark";
+import { BENCHMARK_NOTE, runBenchmark, type BenchmarkResult } from "./benchmark";
 import { resizeFixture, runChecks, type CheckResult } from "./checks";
 
 const CHUNK = 8192;
@@ -78,6 +78,7 @@ export default function DemoScreen() {
           <Text>{`median ${medianMs.toFixed(1)} ms, longest stall ${longestStallMs.toFixed(1)} ms`}</Text>
         </View>
       ))}
+      {benchmark.length > 0 && <Text>{BENCHMARK_NOTE}</Text>}
     </ScrollView>
   );
 }

@@ -11,10 +11,19 @@ const RUST_RUNS = 10;
 
 type Pixels = { width: number; height: number; data: Uint8Array };
 
+/** What a reader must know about the figures. */
+export const BENCHMARK_NOTE =
+  "React Native runs timers at most one time per frame, about every 17 ms at 60 Hz. " +
+  "So the longest stall is never much shorter than a frame, also without work. " +
+  "Compare it with the row that only waits. " +
+  "The two resize methods use different filters. JavaScript runs one time, without a warm-up.";
+
 /**
- * Resizes the photo of 12 megapixels with Rust and with JavaScript. The two
- * methods use different filters, so the images are not equal. The JavaScript
- * blocks the app until it ends.
+ * Resizes the photo of 12 megapixels with Rust and with JavaScript. The
+ * JavaScript blocks the app until it ends.
+ *
+ * The row that only waits has the same number of runs and about the same time
+ * as the one of Rust. Its stall is the floor of the measurement.
  */
 export async function runBenchmark(): Promise<BenchmarkResult[]> {
   const input = fixtureBytes();
@@ -28,10 +37,15 @@ export async function runBenchmark(): Promise<BenchmarkResult[]> {
   await resizeImage(input, options); // The warm-up is not measured.
   const rust: Sample[] = [];
   while (rust.length < RUST_RUNS) rust.push(await measure(() => resizeImage(input, options)));
+  const rustResult = summary(`Rust (rn-ferrum-image), ${RUST_RUNS} runs`, rust);
+
+  const idle: Sample[] = [];
+  while (idle.length < RUST_RUNS) idle.push(await measure(() => wait(rustResult.medianMs)));
   const js = await measure(async () => resizeWithJs(input));
 
   const results = [
-    summary(`Rust (rn-ferrum-image), ${RUST_RUNS} runs`, rust),
+    rustResult,
+    summary(`No work, only a wait, ${RUST_RUNS} runs`, idle),
     summary("JavaScript (jpeg-js), 1 run", [js]),
   ];
   for (const { label, medianMs, longestStallMs } of results) {
@@ -45,10 +59,15 @@ export async function runBenchmark(): Promise<BenchmarkResult[]> {
 
 type Sample = { ms: number; stallMs: number };
 
-/** Measures the time of `work`, and the longest time in which no timer could run. */
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Measures the time of `work`, and the longest time in which no timer ran. That
+ * is about one frame if JavaScript is free, see `BENCHMARK_NOTE`.
+ */
 async function measure(work: () => Promise<unknown>): Promise<Sample> {
   // Work that waits from before, such as a render, must not count.
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await wait(100);
 
   const start = performance.now();
   let last = start;
@@ -84,8 +103,14 @@ export function resizeWithJs(jpeg: ArrayBuffer): Uint8Array {
 
   // The encoder of jpeg-js returns a Buffer, which React Native does not have.
   const scope = globalThis as { Buffer?: unknown };
-  scope.Buffer ??= { from: (bytes: number[]) => Uint8Array.from(bytes) };
-  return encode(output, QUALITY).data;
+  if (scope.Buffer) return encode(output, QUALITY).data;
+  scope.Buffer = { from: (bytes: number[]) => Uint8Array.from(bytes) };
+  try {
+    return encode(output, QUALITY).data;
+  } finally {
+    // Other code must not find a Buffer that has only one function.
+    delete scope.Buffer;
+  }
 }
 
 /** Each output pixel is the average of the source pixels that it covers. RGBA only. */
