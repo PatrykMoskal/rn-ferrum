@@ -55,6 +55,9 @@ fn pool() -> &'static ThreadPool {
 /// work starts, the work never runs. If it is dropped later, the token reports
 /// the cancellation.
 ///
+/// Do not wait for another `run` inside the work. All threads can wait for each
+/// other.
+///
 /// # Panics
 ///
 /// A panic in `work` continues in the caller. If the caller dropped the future,

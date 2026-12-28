@@ -3,7 +3,9 @@ name = "rn-ferrum"
 version = "1.0.0-rc.1"
 edition = "2021"
 rust-version = "1.85"
+description = "Runs blocking Rust work on background threads, for React Native modules written in Rust"
 license = "MIT"
+readme = "README.md"
 repository = "https://github.com/PatrykMoskal/rn-ferrum"
 
 [dependencies]
