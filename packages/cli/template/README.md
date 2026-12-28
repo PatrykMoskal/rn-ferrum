@@ -96,6 +96,7 @@ For C code, `ferrum record-build` adds its flags to `CFLAGS` and `CXXFLAGS`, aft
 It adds nothing if a Cargo config file sets such a variable or includes another file, so your flags stay.
 It also leaves out a path with a space, a quote, a backslash or an equals sign.
 Then it prints a warning, and paths of your computer can stay in the C code.
+To replace them, add `-ffile-prefix-map=<directory of the module>=.` to your own flags.
 
 ### Licenses of other projects
 
