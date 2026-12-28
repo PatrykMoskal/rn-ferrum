@@ -27,6 +27,8 @@ export async function makeThumbnail(photo: string, thumbnail: string): Promise<I
 It returns the `width` and `height` of the new image.
 
 - Each argument is an absolute path or a `file://` URL.
+- In a `file://` URL, encode `?` as `%3F`, `#` as `%23` and `%` as `%25`. The function rejects a URL with a raw `?` or `#`.
+  Do not put `file://` before a plain path. Pass the path alone, because it needs no encoding.
 - `content://` and `ph://` URLs do not work. Copy such an image to a file first.
 - The directory of the output must exist.
 - The function replaces an output file that exists. The two arguments can name the same file.

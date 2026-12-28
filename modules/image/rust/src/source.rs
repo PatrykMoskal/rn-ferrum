@@ -1,13 +1,14 @@
 //! Reads the file names that JavaScript gives and writes output files.
 
 use crate::ImageError;
-use std::ffi::OsString;
+use percent_encoding::percent_decode_str;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use tempfile::{Builder, NamedTempFile};
-use url::Url;
 
 impl From<io::Error> for ImageError {
     fn from(error: io::Error) -> Self {
@@ -19,18 +20,49 @@ impl From<io::Error> for ImageError {
 
 /// Converts a path or a `file://` URL to a path.
 pub fn to_path(input: &str) -> Result<PathBuf, ImageError> {
+    let error = |reason| Err(ImageError::Io { reason });
     match url_scheme(input) {
+        None if has_one_slash(input) => error(format!(
+            "a file URL starts with file:///, or pass a plain path: {input}"
+        )),
         None => Ok(PathBuf::from(input)),
-        Some(scheme) if scheme.eq_ignore_ascii_case("file") => Url::parse(input)
-            .ok()
-            .and_then(|url| url.to_file_path().ok())
-            .ok_or_else(|| ImageError::Io {
-                reason: format!("not a local file URL: {input}"),
-            }),
-        Some(scheme) => Err(ImageError::Io {
-            reason: format!("{scheme}:// is not supported, only paths and file:// URLs work"),
-        }),
+        Some(scheme) if scheme.eq_ignore_ascii_case("file") => {
+            decode_file_url(&input[scheme.len() + 3..])
+        }
+        Some(scheme) => error(format!(
+            "{scheme}:// is not supported, only paths and file:// URLs work"
+        )),
     }
+}
+
+/// Decodes the part after `file://`. It does not use the rules for web URLs.
+/// These cut the name at `?` and `#`, remove a space at the end and replace `\`,
+/// so the result could be the name of a different file.
+fn decode_file_url(rest: &str) -> Result<PathBuf, ImageError> {
+    let error = |reason: String| Err(ImageError::Io { reason });
+    let Some(start) = rest.find('/') else {
+        return error(format!("not a local file URL: file://{rest}"));
+    };
+    let (host, path) = rest.split_at(start);
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        return error(format!("not a local file URL: file://{rest}"));
+    }
+    if path.contains(['?', '#']) {
+        return error(format!(
+            "in a file:// URL, write ? as %3F and # as %23, or pass a plain path: file://{rest}"
+        ));
+    }
+    let bytes: Vec<u8> = percent_decode_str(path).collect();
+    Ok(PathBuf::from(OsStr::from_bytes(&bytes)))
+}
+
+/// `file:/path` is also a URL, but not one of the usual form. As a path, it
+/// needs a directory with the name `file:`.
+fn has_one_slash(input: &str) -> bool {
+    let is_file = |scheme: &str| scheme.eq_ignore_ascii_case("file:");
+    input.get(..5).is_some_and(is_file)
+        && input[5..].starts_with('/')
+        && !Path::new(&input[..5]).is_dir()
 }
 
 /// The part before `://`. A path can contain a colon, and even `://` after a
@@ -106,6 +138,52 @@ fn temporary_file(path: &Path) -> io::Result<NamedTempFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reason(input: &str) -> String {
+        match to_path(input) {
+            Err(ImageError::Io { reason }) => reason,
+            other => panic!("{input}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decodes_a_file_url() {
+        for (url, path) in [
+            ("file:///dir/a%23b%3Fc%20d.jpg", "/dir/a#b?c d.jpg"),
+            ("FILE://localhost/dir/a.jpg", "/dir/a.jpg"),
+            ("file:///dir/größer%C3%9F.jpg", "/dir/größerß.jpg"),
+            // The rules for web URLs would make a different name from these.
+            ("file:///dir/a\\b.jpg", "/dir/a\\b.jpg"),
+            ("file:///dir/a.jpg ", "/dir/a.jpg "),
+        ] {
+            assert_eq!(to_path(url).unwrap(), Path::new(path), "{url}");
+        }
+    }
+
+    /// Without its end, the URL names a different file.
+    #[test]
+    fn rejects_a_file_url_with_a_query_or_a_fragment() {
+        for url in [
+            "file:///dir/photo#1.jpg",
+            "file:///dir/photo?1.jpg",
+            "file:///dir/photo.jpg#",
+        ] {
+            let reason = reason(url);
+            assert!(reason.contains("%23") && reason.contains("%3F"), "{reason}");
+            assert!(reason.contains("plain path"), "{reason}");
+        }
+        assert_eq!(to_path("/dir/a#b?c").unwrap(), Path::new("/dir/a#b?c"));
+    }
+
+    #[test]
+    fn rejects_a_file_url_of_another_computer_or_with_one_slash() {
+        assert!(reason("file://server/a.jpg").contains("not a local file URL"));
+        assert!(reason("file:/dir/a.jpg").contains("file:///"));
+        // A name that only starts in the same way.
+        for path in ["file:a.jpg", "file/a.jpg", "file"] {
+            assert_eq!(to_path(path).unwrap(), Path::new(path));
+        }
+    }
 
     #[test]
     fn temporary_file_has_the_extension_of_the_target() {

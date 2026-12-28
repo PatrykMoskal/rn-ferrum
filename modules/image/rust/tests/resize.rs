@@ -460,6 +460,29 @@ fn reads_percent_encoded_file_url() {
     assert_resized(&output);
 }
 
+/// A URL that is cut at `#` would read and replace `photo`.
+#[test]
+fn a_file_url_never_names_another_file() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    std::fs::write(dir.path().join("photo"), jpeg(200, 100)).unwrap();
+    std::fs::write(dir.path().join("photo#1.jpg"), jpeg(200, 100)).unwrap();
+    let before = std::fs::read(dir.path().join("photo")).unwrap();
+    let encoded = format!("file://{root}/photo%231.jpg");
+    for mark in ["#", "?"] {
+        let raw = format!("file://{root}/photo{mark}1.jpg");
+        for (input, output) in [(&raw, &encoded), (&encoded, &raw)] {
+            let result = resize_file(input, Path::new(output));
+            assert!(matches!(result, Err(ImageError::Io { .. })), "{input}");
+        }
+    }
+    assert_eq!(std::fs::read(dir.path().join("photo")).unwrap(), before);
+
+    let output = format!("file://{root}/small%3F%23.jpg");
+    resize_file(&encoded, Path::new(&output)).unwrap();
+    assert_resized(&dir.path().join("small?#.jpg"));
+}
+
 #[test]
 fn reads_plain_path() {
     let dir = tempdir().unwrap();

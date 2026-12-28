@@ -47,6 +47,9 @@ test("a file:// URL works only after toPath", async () => {
   const url = pathToFileURL(path).href;
   assert.ok(SearchError.Io.instanceOf(await rejection(findErrors(url))));
   assert.deepEqual(await findErrors(toPath(url)), ["1: error"]);
+  // Nothing cuts a name at one of these characters.
+  assert.equal(toPath("file:///a%23b%3Fc"), "/a#b?c");
+  assert.equal(toPath("file:///a#b?c"), "/a#b?c");
   // A path stays the same, also with a percent sign.
   assert.deepEqual(await findErrors(toPath(path)), ["1: error"]);
 });

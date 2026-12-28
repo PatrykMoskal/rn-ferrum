@@ -13,7 +13,7 @@ crate-type = ["lib", "cdylib"]
 rn-ferrum = { path = "../../../crates/rn-ferrum" }
 uniffi = "=0.31"
 thiserror = "2"
-url = "2"
+percent-encoding = "2.3"
 tempfile = "3"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 # Without its `rayon` feature: see src/memory.rs.
