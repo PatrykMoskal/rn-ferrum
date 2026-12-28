@@ -10,6 +10,7 @@ Test it in your app before you use it in production.
 The packages are not on npm or crates.io yet.
 To use them in another repository, build `modules/image` for iOS and for Android, and then run `scripts/pack.sh <new directory>`.
 It writes the npm packages and the Rust crate to that directory.
+If you need only your own modules, use the option `--no-image`. Then you do not need the builds.
 
 The code generator that rn-ferrum uses, `uniffi-bindgen-react-native`, is itself a pre-release.
 This version works only with `uniffi-bindgen-react-native` and `@ubjs/*` 0.31.0-8, and with UniFFI 0.31.

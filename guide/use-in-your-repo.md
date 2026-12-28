@@ -18,11 +18,12 @@ my-repo/
 ## 1. Make the package files
 
 You do this step in the rn-ferrum repository.
-You need a Mac with the tools for iOS and for Android, and several GB of free disk space.
+You need Node 22.13 or later, and Bun.
+To build the image module, you also need a Mac with the tools for iOS and for Android, and several GB of free disk space.
 
-Do this step also if you want only your own module.
-`ferrum create` needs the command line tool and the Rust crate from it.
-At this time, the script always packs the image module too, so it needs both builds.
+Do this step also if you want only your own module, because `ferrum create` needs these files.
+But then you do not need the builds of the image module.
+Leave out the steps 3, 4 and 5, and use the option `--no-image` in step 6.
 
 1. Get the repository. Do this in the directory that contains `my-repo`:
 
@@ -40,6 +41,12 @@ At this time, the script always packs the image module too, so it needs both bui
 scripts/pack.sh ../my-repo/vendor
 ```
 
+Without the image module, use this command:
+
+```sh
+scripts/pack.sh --no-image ../my-repo/vendor
+```
+
 The parent directory must exist, and `vendor` must not exist.
 The script writes three things:
 
@@ -47,7 +54,7 @@ The script writes three things:
 | --- | --- |
 | `rn-ferrum/` | the Rust crate |
 | `rn-ferrum-1.0.0-rc.1.tgz` | the command line tool `ferrum` |
-| `rn-ferrum-image-1.0.0-rc.1.tgz` | the image module, with its native libraries |
+| `rn-ferrum-image-1.0.0-rc.1.tgz` | the image module, with its native libraries. Not with `--no-image`. |
 
 You can also copy the directory from a different computer.
 

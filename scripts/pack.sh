@@ -1,18 +1,28 @@
 #!/bin/sh
 # Writes the files that another repository needs to use rn-ferrum before it is
-# published. Build modules/image for iOS and Android first.
+# published. Build modules/image for iOS and Android first, or use --no-image.
 #
-# Usage: scripts/pack.sh <new directory>
+# Usage: scripts/pack.sh [--no-image] <new directory>
 #
 #   rn-ferrum/                     the Rust crate, to use by path
 #   rn-ferrum-<version>.tgz        the command line tool
-#   rn-ferrum-image-<version>.tgz  the image module
+#   rn-ferrum-image-<version>.tgz  the image module, not with --no-image
 set -eu
 
-if [ $# -ne 1 ]; then
-  echo "Usage: scripts/pack.sh <new directory>" >&2
+usage() {
+  echo "Usage: scripts/pack.sh [--no-image] <new directory>" >&2
   exit 1
+}
+
+with_image=yes
+if [ "${1:-}" = --no-image ]; then
+  with_image=no
+  shift
 fi
+[ $# -eq 1 ] || usage
+case $1 in
+  -*) usage ;;
+esac
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
 # Never mixes two versions in one directory.
@@ -32,11 +42,12 @@ mkdir "$out"
 
 # npm prints the names of the files that it writes.
 (cd "$repo/packages/cli" && npm pack --silent --pack-destination "$out")
-(cd "$repo/modules/image" && npm pack --silent --pack-destination "$out")
+if [ $with_image = yes ]; then
+  (cd "$repo/modules/image" && npm pack --silent --pack-destination "$out")
+fi
 
 mkdir "$out/rn-ferrum"
-cp -R "$repo/crates/rn-ferrum/Cargo.toml" "$repo/crates/rn-ferrum/src" "$out/rn-ferrum"
-cp "$repo/LICENSE" "$out/rn-ferrum"
+(cd "$repo/crates/rn-ferrum" && cp -R Cargo.toml LICENSE src "$out/rn-ferrum")
 echo "rn-ferrum/"
 
 mv "$out" "$1"

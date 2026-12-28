@@ -281,8 +281,8 @@ test("scripts/pack.sh leaves no directory after a failure", (t) => {
   assert.ok(!existsSync(join(root, "out")));
 
   writeFiles(root, {
-    LICENSE: "MIT",
     "crates/rn-ferrum/Cargo.toml": "",
+    "crates/rn-ferrum/LICENSE": "MIT",
     "crates/rn-ferrum/src/lib.rs": "",
   });
   pack();
@@ -300,4 +300,33 @@ test("scripts/pack.sh leaves no directory after a failure", (t) => {
   // A second run must not change the files.
   assert.throws(pack);
   assert.ok(!existsSync(join(root, "out/files")));
+});
+
+test("scripts/pack.sh --no-image needs no builds of the image module", (t) => {
+  const root = directory(t);
+  writeFiles(root, {
+    "packages/cli/package.json": '{ "name": "cli", "version": "1.0.0" }',
+    // Without a build, its prepack script fails.
+    "modules/image/package.json":
+      '{ "name": "image", "version": "1.0.0", "scripts": { "prepack": "false" } }',
+    "crates/rn-ferrum/Cargo.toml": "",
+    "crates/rn-ferrum/LICENSE": "MIT",
+    "crates/rn-ferrum/src/lib.rs": "",
+  });
+  cpSync(join(repo, "scripts/pack.sh"), join(root, "scripts/pack.sh"));
+  const pack = (...args: string[]) =>
+    spawnSync(join(root, "scripts/pack.sh"), args, { cwd: root, encoding: "utf8" });
+
+  assert.notEqual(pack("out").status, 0);
+  const { status, stderr } = pack("--no-image", "out");
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(readdirSync(join(root, "out")).sort(), ["cli-1.0.0.tgz", "rn-ferrum"]);
+
+  // A wrong option must not become the name of a directory.
+  for (const args of [["--no-images"], ["--no-image"], ["--no-images", "new"], ["new", "--no-image"]]) {
+    const wrong = pack(...args);
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /^Usage: /);
+  }
+  assert.deepEqual(readdirSync(root).sort(), ["crates", "modules", "out", "packages", "scripts"]);
 });
