@@ -1,11 +1,12 @@
 //! Reads the file names that JavaScript gives and writes output files.
 
 use crate::ImageError;
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use tempfile::Builder;
+use tempfile::{Builder, NamedTempFile};
 use url::Url;
 
 impl From<io::Error> for ImageError {
@@ -67,15 +68,7 @@ pub fn open_regular_file(path: &Path) -> Result<File, ImageError> {
 /// Writes the whole file or nothing. An existing file is replaced and keeps its
 /// permissions. A symbolic link is replaced too, not the file it points to.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), ImageError> {
-    // The temporary file must be on the same file system as the target.
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let mut file = Builder::new()
-        // The mode of a new file, before the umask of the process.
-        .permissions(Permissions::from_mode(0o644))
-        .tempfile_in(directory)?;
+    let mut file = temporary_file(path)?;
     match std::fs::metadata(path) {
         Ok(replaced) => file.as_file().set_permissions(replaced.permissions())?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -87,4 +80,39 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), ImageError> {
     file.as_file().sync_all()?;
     file.persist(path).map_err(|failure| failure.error)?;
     Ok(())
+}
+
+/// Creates a file that can replace `path`.
+fn temporary_file(path: &Path) -> io::Result<NamedTempFile> {
+    // It must be on the same file system as the target.
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut suffix = OsString::new();
+    if let Some(extension) = path.extension() {
+        suffix.push(".");
+        suffix.push(extension);
+    }
+    Builder::new()
+        // Android allows only files with the extension of an image in Pictures.
+        .suffix(&suffix)
+        // The mode of a new file, before the umask of the process.
+        .permissions(Permissions::from_mode(0o644))
+        .tempfile_in(directory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_file_has_the_extension_of_the_target() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["photo.jpg", "photo.small.PNG", "photo"] {
+            let target = directory.path().join(name);
+            let file = temporary_file(&target).unwrap();
+            assert_eq!(file.path().extension(), target.extension(), "{name}");
+        }
+    }
 }
