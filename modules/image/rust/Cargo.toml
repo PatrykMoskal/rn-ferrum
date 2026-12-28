@@ -1,6 +1,6 @@
 [package]
 name = "ferrum_image"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 edition = "2021"
 rust-version = "1.88"
 
@@ -24,3 +24,10 @@ libc = "0.2"
 
 [dev-dependencies]
 futures-executor = "0.3"
+
+# Makes the native library about 25% smaller, at the same speed. `lto` has no
+# effect on a crate that is a `lib` and a `cdylib`. Do not set `panic = "abort"`:
+# rn-ferrum catches panics.
+[profile.release]
+strip = "symbols"
+codegen-units = 1

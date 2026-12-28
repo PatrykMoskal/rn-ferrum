@@ -1,6 +1,6 @@
 {
   "name": "rn-ferrum",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "description": "Command line tool for React Native modules written in Rust",
   "license": "UNLICENSED",
   "type": "module",

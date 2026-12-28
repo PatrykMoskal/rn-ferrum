@@ -34,7 +34,7 @@
     },
     "modules/image": {
       "name": "rn-ferrum-image",
-      "version": "0.1.0",
+      "version": "1.0.0-rc.1",
       "dependencies": {
         "@ubjs/core": "0.31.0-8",
       },
@@ -54,7 +54,7 @@
     },
     "packages/cli": {
       "name": "rn-ferrum",
-      "version": "0.1.0",
+      "version": "1.0.0-rc.1",
       "bin": {
         "ferrum": "dist/index.js",
       },

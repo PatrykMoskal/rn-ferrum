@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "ferrum_image"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "fast_image_resize",
  "futures-executor",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "rn-ferrum"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "futures-channel",
  "rayon",

@@ -30,6 +30,20 @@ test("package.json of the template and of modules/image agree", () => {
   assert.deepEqual(shared(template("package.json")), shared(image("package.json")));
 });
 
+test("all parts have the same version", () => {
+  const npm = (text: string) => JSON.parse(text).version;
+  const crate = (text: string) => JSON.parse(cargoValue(text, "version"));
+  const { version } = JSON.parse(read("packages/cli/package.json"));
+  assert.deepEqual(
+    [
+      npm(image("package.json")),
+      crate(image("rust/Cargo.toml")),
+      crate(read("crates/rn-ferrum/Cargo.toml")),
+    ],
+    [version, version, version],
+  );
+});
+
 test("React versions agree with the workspace", () => {
   const { devDependencies } = JSON.parse(template("package.json"));
   const { react, "react-native": reactNative } = devDependencies;
@@ -50,9 +64,13 @@ function cargoValue(manifest: string, key: string): string {
 }
 
 test("Cargo.toml of the template and of modules/image agree", () => {
-  for (const key of ["edition", "crate-type", "uniffi", "thiserror"]) {
+  for (const key of ["edition", "crate-type", "uniffi", "thiserror", "strip", "codegen-units"]) {
     const value = cargoValue(template("rust/Cargo.toml"), key);
     assert.equal(value, cargoValue(image("rust/Cargo.toml"), key), key);
+  }
+  // rn-ferrum must catch panics.
+  for (const manifest of [template("rust/Cargo.toml"), image("rust/Cargo.toml")]) {
+    assert.doesNotMatch(manifest, /^panic\b/m);
   }
 });
 

@@ -13,6 +13,13 @@ rn-ferrum = {{runtimeDependency}}
 uniffi = "=0.31"
 thiserror = "2"
 
+# Makes the native library about 25% smaller, at the same speed. `lto` has no
+# effect on a crate that is a `lib` and a `cdylib`. Do not set `panic = "abort"`:
+# rn-ferrum catches panics.
+[profile.release]
+strip = "symbols"
+codegen-units = 1
+
 # The module is its own workspace, also inside the directory of another one.
 # To add it to that workspace, remove this line.
 [workspace]
