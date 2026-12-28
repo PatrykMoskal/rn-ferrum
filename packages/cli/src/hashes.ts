@@ -82,18 +82,21 @@ function parents(directory: string): string[] {
   return parent === directory ? [directory] : [directory, ...parents(parent)];
 }
 
-/** The places of cargo config and toolchain files, from rust/ to the outermost root. */
-function configFiles(root: string, workspaceDir: string): string[] {
+/** The directories from rust/ up to the outermost of: the module, its workspace, the Git repository. */
+export function projectDirectories(root: string, workspaceDir: string): string[] {
   const directories = parents(join(root, "rust"));
   const repository = directories.findIndex((path) => existsSync(join(path, ".git")));
   const last = Math.max(directories.indexOf(root), directories.indexOf(workspaceDir), repository);
-  return directories
-    .slice(0, last + 1)
-    .flatMap((path) =>
-      [".cargo/config.toml", ".cargo/config", "rust-toolchain.toml", "rust-toolchain"].map((file) =>
-        join(path, file),
-      ),
-    );
+  return directories.slice(0, last + 1);
+}
+
+/** The places of cargo config and toolchain files. */
+function configFiles(root: string, workspaceDir: string): string[] {
+  return projectDirectories(root, workspaceDir).flatMap((path) =>
+    [".cargo/config.toml", ".cargo/config", "rust-toolchain.toml", "rust-toolchain"].map((file) =>
+      join(path, file),
+    ),
+  );
 }
 
 /**

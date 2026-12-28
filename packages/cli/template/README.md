@@ -44,7 +44,7 @@ Use a development build.
 4. Run `npm pack`.
 
 `npm pack` and `npm publish` run `ferrum check-package` first.
-It stops them when a build is missing, or when a file changed after the last build.
+It stops them when a build is missing, when a file changed after the last build, or when the native code contains a path of your computer.
 These changes count:
 
 - Rust code in `rust/`, and in crates that `rust/Cargo.toml` uses by `path` or `[patch]`.
@@ -72,6 +72,28 @@ The build scripts run `ferrum record-build`, which records what the build used.
 It does not accept the options `--no-cargo`, `--no-jniLibs` and `--no-xcodebuild`, because they skip a part of the build.
 Without a network, a build can succeed and still not be recorded.
 Then `ferrum record-build` prints a warning, and you must build again before you publish.
+
+### Paths of your computer
+
+The Rust compiler writes the paths of source files into the native code.
+These paths can contain your user name.
+`ferrum record-build` replaces your home directory with `~` and the root of the project with `.`.
+It keeps your `rustflags` and a compiler wrapper from the environment variable `RUSTC_WRAPPER`.
+It does not use a `rustc-wrapper` from a Cargo config file.
+A build without `ferrum record-build` keeps the paths, and Cargo uses its results again.
+If `ferrum check-package` finds a path, run `cargo clean` in `rust/` and build again.
+
+### Your own compiler flags
+
+Put flags for Android in `target.<target>.rustflags` in a Cargo config file, such as `rust/.cargo/config.toml`.
+Do not use the environment variable `RUSTFLAGS`, because Cargo then ignores the flags that an Android build needs.
+For the same reason, `build.rustflags` has no effect on Android.
+
+### Licenses of other projects
+
+The native code contains the crates that you use, and most licenses ask you to include their text.
+Put these texts in a file `THIRD_PARTY_NOTICES.md` beside `package.json`.
+`npm pack` includes that file.
 
 ## Test the module
 

@@ -12,6 +12,7 @@ import { basename, dirname, join } from "node:path";
 import { libraryName, readCrate } from "./cargo.ts";
 import { changedFiles, hashFiles, hashSources, type Hashes } from "./hashes.ts";
 import type { Platform } from "./machine.ts";
+import { buildEnvironment, findPath } from "./paths.ts";
 
 // How the check finds stale output
 //
@@ -71,7 +72,8 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
     );
   }
   const root = realpathSync(moduleDir);
-  const library = libraryName(readCrate(join(root, "rust")));
+  const crate = readCrate(join(root, "rust"));
+  const library = libraryName(crate);
   const readOutput = () => hashFiles(root, codeOutput(library, platform));
 
   // This can fail where the build does not, for example without a network.
@@ -85,7 +87,8 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   const oldOutput = new Map(Object.keys(readOutput()).map((path) => [path, version(root, path)]));
   const [program, ...args] = command;
   // If this fails, the old record stays. It still fits output that did not change.
-  execFileSync(program!, args, { cwd: root, stdio: "inherit" });
+  const env = buildEnvironment(root, crate);
+  execFileSync(program!, args, { cwd: root, env, stdio: "inherit" });
 
   if (!before) {
     console.warn(
@@ -133,7 +136,8 @@ function version(root: string, path: string): string {
 /** The reasons why the module must not be packed. */
 export function checkPackage(moduleDir: string): string[] {
   const root = realpathSync(moduleDir);
-  const library = libraryName(readCrate(join(root, "rust")));
+  const crate = readCrate(join(root, "rust"));
+  const library = libraryName(crate);
   const bothScripts = "Run the scripts build:ios and build:android.";
 
   const problems = missingFiles(root, sharedFiles).map(
@@ -155,6 +159,15 @@ export function checkPackage(moduleDir: string): string[] {
     const output = hashFiles(root, codeOutput(library, platform));
     const problem = recordProblem(root, platform, { ...sources, ...output });
     if (problem) problems.push(`${problem} ${runScript(platform)}`);
+    const found = findPath(root, crate, Object.keys(output));
+    if (found) {
+      const [file, path] = found;
+      problems.push(
+        `${file} contains the path ${path}, which names a directory of this computer. ` +
+          `Run \`cargo clean\` in rust/. ${runScript(platform)} If the path is still there, ` +
+          "look for `env!` in the Rust code, or for a build script that writes the path.",
+      );
+    }
   }
   return problems;
 }
