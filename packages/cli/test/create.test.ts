@@ -283,12 +283,15 @@ test("scripts/pack.sh leaves no directory after a failure", (t) => {
   writeFiles(root, {
     "crates/rn-ferrum/Cargo.toml": "",
     "crates/rn-ferrum/LICENSE": "MIT",
+    "crates/rn-ferrum/README.md": "",
     "crates/rn-ferrum/src/lib.rs": "",
   });
   pack();
   assert.ok(existsSync(join(root, "out/image-1.0.0.tgz")));
   assert.ok(existsSync(join(root, "out/rn-ferrum/src/lib.rs")));
   assert.ok(existsSync(join(root, "out/rn-ferrum/LICENSE")));
+  // Cargo.toml names it, so cargo needs it.
+  assert.ok(existsSync(join(root, "out/rn-ferrum/README.md")));
   // Fails before it packs: npm prints nothing.
   const noParent = join(root, "missing/out");
   const { status, stdout, stderr } = spawnSync(join(root, "scripts/pack.sh"), [noParent], {
@@ -311,6 +314,7 @@ test("scripts/pack.sh --no-image needs no builds of the image module", (t) => {
       '{ "name": "image", "version": "1.0.0", "scripts": { "prepack": "false" } }',
     "crates/rn-ferrum/Cargo.toml": "",
     "crates/rn-ferrum/LICENSE": "MIT",
+    "crates/rn-ferrum/README.md": "",
     "crates/rn-ferrum/src/lib.rs": "",
   });
   cpSync(join(repo, "scripts/pack.sh"), join(root, "scripts/pack.sh"));

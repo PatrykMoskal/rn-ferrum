@@ -47,7 +47,7 @@ if [ $with_image = yes ]; then
 fi
 
 mkdir "$out/rn-ferrum"
-(cd "$repo/crates/rn-ferrum" && cp -R Cargo.toml LICENSE src "$out/rn-ferrum")
+(cd "$repo/crates/rn-ferrum" && cp -R Cargo.toml LICENSE README.md src "$out/rn-ferrum")
 echo "rn-ferrum/"
 
 mv "$out" "$1"
