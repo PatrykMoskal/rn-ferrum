@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+// index.ts prepares the library. Without it, a call from Rust to JavaScript fails.
+import "../.ferrum/node/index.ts";
 import { countPrimes, PrimeError } from "../.ferrum/node/{{crate}}.ts";
 
 test("counts primes", async () => {

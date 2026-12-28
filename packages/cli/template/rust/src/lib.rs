@@ -24,7 +24,7 @@ pub async fn count_primes(limit: u32) -> Result<u32, PrimeError> {
         let mut count = 0;
         for number in 2..=limit {
             // The caller aborted. Nobody reads the result, so stop.
-            if number % 4096 == 0 && cancel.is_cancelled() {
+            if number.is_multiple_of(4096) && cancel.is_cancelled() {
                 break;
             }
             count += u32::from(is_prime(number));
@@ -37,10 +37,10 @@ pub async fn count_primes(limit: u32) -> Result<u32, PrimeError> {
 
 /// Trial division. `number` must be 2 or more.
 fn is_prime(number: u32) -> bool {
-    if number % 2 == 0 {
+    if number.is_multiple_of(2) {
         return number == 2;
     }
     (3..=number.isqrt())
         .step_by(2)
-        .all(|divisor| number % divisor != 0)
+        .all(|divisor| !number.is_multiple_of(divisor))
 }

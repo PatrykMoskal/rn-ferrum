@@ -176,8 +176,8 @@ Return when it gives `true`.
 ### Check numbers from JavaScript
 
 The generated code does not check that a number fits its Rust type.
-For example, 257 as a `u8` becomes 1.
-A `u32` wraps numbers of 2 to the power of 32 and more.
+A number that does not fit becomes a different number.
+For example, 257 in a `u8` field of a record becomes 1.
 The code also removes fractions.
 
 1. Use `u32` or a wider type for numbers from JavaScript.
