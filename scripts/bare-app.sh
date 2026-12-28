@@ -42,7 +42,7 @@ identity() {
 
 # The shell of the caller can become this script with `exec`. Then the processes
 # that it started before are children of this script too. They are not ours.
-foreign=$(for child in $(pgrep -P $$ || true); do identity "$child"; done)
+foreign=$(for child in $(pgrep -P $$ || true); do identity "$child" || true; done)
 
 # True if the process is a child that this script started.
 is_ours() {
@@ -72,7 +72,7 @@ signal() {
 }
 
 stop() {
-  local tree process rest=""
+  local tree
   is_ours "$1" || return 0
   tree=$(freeze "$1")
   signal TERM "$tree" || true
@@ -82,10 +82,15 @@ stop() {
     sleep 0.2
   done
   # What still runs ignores TERM, and can have new descendants.
-  while read -r process; do
-    if signal 0 "$process"; then rest+=$(freeze "${process%% *}")$'\n'; fi
-  done <<<"$tree"
-  signal KILL "$rest" || true
+  # Without signals: an end of the script here would leave them paused.
+  (
+    trap '' INT TERM HUP
+    rest=""
+    while read -r process; do
+      if signal 0 "$process"; then rest+=$(freeze "${process%% *}")$'\n'; fi
+    done <<<"$tree"
+    signal KILL "$rest" || true
+  )
   wait "$1" 2>/dev/null || true
 }
 
