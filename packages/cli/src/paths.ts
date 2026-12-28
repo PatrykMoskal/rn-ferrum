@@ -33,14 +33,16 @@ export type Replacement = [directory: string, text: string];
  */
 export function replacements(root: string, crate: Crate): Replacement[] {
   const { CARGO_HOME, RUSTUP_HOME } = process.env;
+  // Both tools start a relative path at their working directory.
+  const absolute = (path: string | undefined) => path && resolve(realPath(join(root, "rust")), path);
   const directories: [string | undefined, string][] = [
     // These can be outside the project and the home directory.
     [crate.buildDir, "build"],
     [crate.targetDir, "target"],
     ...dependencies(crate).map((path): Replacement => [path, basename(path)]),
     [homedir(), "~"],
-    [CARGO_HOME, "~/.cargo"],
-    [RUSTUP_HOME, "~/.rustup"],
+    [absolute(CARGO_HOME), "~/.cargo"],
+    [absolute(RUSTUP_HOME), "~/.rustup"],
     [projectDirectories(root, crate.workspaceDir).at(-1), "."],
   ];
   return directories.flatMap(([directory, text]): Replacement[] => {
@@ -149,10 +151,11 @@ function cFlags(root: string, paths: Replacement[]): NodeJS.ProcessEnv {
  */
 function cFlagsConfig(root: string): string | undefined {
   const rust = join(root, "rust");
-  // As cargo does, which ubrn starts in rust/. An empty variable does not count.
-  const cargoHome = resolve(rust, process.env.CARGO_HOME || join(homedir(), ".cargo"));
   // If rust/ is a symlink, cargo sees only the real path.
-  const above = [...parents(rust), ...parents(realPath(rust))];
+  const real = realPath(rust);
+  // As cargo does, which ubrn starts in rust/. An empty variable does not count.
+  const cargoHome = resolve(real, process.env.CARGO_HOME || join(homedir(), ".cargo"));
+  const above = [...parents(rust), ...parents(real)];
   const directories = [...above.map((path) => join(path, ".cargo")), cargoHome];
   const configs = directories.flatMap((path) => [join(path, "config.toml"), join(path, "config")]);
   const contains = (path: string, text: RegExp) =>

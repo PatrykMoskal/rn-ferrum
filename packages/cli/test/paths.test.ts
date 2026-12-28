@@ -13,7 +13,9 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { readCrate } from "../dist/cargo.js";
 import { checkPackage, recordBuild } from "../dist/package.js";
+import { replacements } from "../dist/paths.js";
 import { directory, writeFiles } from "./support.ts";
 
 /** Compiles the module for this computer and puts the library in the place of the iOS binary. */
@@ -56,6 +58,7 @@ function newModule(t: TestContext, files: Record<string, string> = {}): string {
     ".git/HEAD": "",
     "my-module/package.json": '{ "name": "my-module", "version": "0.1.0" }',
     "my-module/ubrn.config.yaml": "",
+    "my-module/PrivacyInfo.xcprivacy": "",
     "my-module/rust/Cargo.toml":
       `${manifest("my_module")}[lib]\ncrate-type = ["lib", "cdylib"]\n[workspace]\n` +
       '[dependencies]\nhelper = { path = "../../helper" }\n',
@@ -268,16 +271,21 @@ test("the C flags of the user stay: an empty CARGO_HOME", (t) => {
   assertFlagsStay(t, module);
 });
 
-test("the C flags of the user stay: rust/ is a symlink", (t) => {
-  // cargo sees the real path of its directory, so it reads the config above that.
-  const module = newModule(t, { "my-module/rust/build.rs": printFlags });
+/** Makes rust/ a symlink to crates/rust in a new directory, and returns that directory. */
+function moveRust(t: TestContext, module: string): string {
   const far = realpathSync(directory(t));
-  writeFiles(far, { ".cargo/config.toml": setsFlags });
   cpSync(join(module, "../helper"), join(far, "helper"), { recursive: true });
   mkdirSync(join(far, "crates"));
   renameSync(join(module, "rust"), join(far, "crates/rust"));
   symlinkSync(join(far, "crates/rust"), join(module, "rust"), "dir");
   writeFiles(far, { "crates/rust/build.rs": printFlags.replaceAll("../flags", join(module, "flags")) });
+  return far;
+}
+
+test("the C flags of the user stay: rust/ is a symlink", (t) => {
+  // cargo sees the real path of its directory, so it reads the config above that.
+  const module = newModule(t);
+  writeFiles(moveRust(t, module), { ".cargo/config.toml": setsFlags });
   assertFlagsStay(t, module);
 });
 
@@ -289,6 +297,25 @@ test("the option --config for cargo in ubrn.config.yaml", (t) => {
   build(module, `${compile}\nwrite("flags", String(process.env.CFLAGS));`);
   assert.equal(readFileSync(join(module, "flags"), "utf8"), "undefined");
   assert.equal(warned().length, 1);
+});
+
+test("relative homes of cargo and rustup are replaced as the absolute paths that rustc writes", (t) => {
+  const module = newModule(t);
+  const crate = readCrate(join(module, "rust"));
+  setEnv(t, { CARGO_HOME: "../../homes/cargo", RUSTUP_HOME: "../../homes/rustup" });
+  const paths = new Map(replacements(module, crate));
+  assert.equal(paths.get(join(module, "../homes/cargo")), "~/.cargo");
+  assert.equal(paths.get(join(module, "../homes/rustup")), "~/.rustup");
+  assert.deepEqual([...paths.keys()].filter((path) => !path.startsWith("/")), []);
+});
+
+test("the C flags of the user stay: a relative CARGO_HOME, and rust/ is a symlink", (t) => {
+  // cargo starts the path at the real directory of rust/.
+  const module = newModule(t);
+  const far = moveRust(t, module);
+  writeFiles(far, { "cargo-home/config.toml": setsFlags });
+  setEnv(t, { CARGO_HOME: "../../cargo-home" });
+  assertFlagsStay(t, module);
 });
 
 test("a directory with a space or an equals sign", (t) => {
