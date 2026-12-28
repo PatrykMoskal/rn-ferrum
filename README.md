@@ -1,0 +1,115 @@
+# rn-ferrum
+
+With rn-ferrum you write a React Native module in Rust and call it from TypeScript.
+You write no Swift, no Kotlin and no C++.
+The tools make the TypeScript API from the Rust code.
+
+rn-ferrum does not have a fixed purpose.
+You decide what the Rust code does: search, parsing, compression, cryptography, or something else.
+The image module in this repository is one worked example.
+
+This is a release candidate, 1.0.0-rc.1.
+The packages are not on npm or crates.io yet.
+[Use rn-ferrum in your repository](guide/use-in-your-repo.md) tells you how to install them from files.
+
+## Example
+
+You write this Rust code:
+
+```rust
+/// Finds the lines of a text file that contain a text.
+#[uniffi::export]
+pub async fn search_file(path: String, options: SearchOptions) -> Result<Vec<Match>, SearchError> {
+    rn_ferrum::run(move |cancel| search(&path, &options, &|| cancel.is_cancelled())).await
+}
+```
+
+You call it from TypeScript:
+
+```ts
+export async function findErrors(path: string): Promise<string[]> {
+  const options = SearchOptions.create({ text: "error", ignoreCase: true });
+  const matches = await searchFile(path, options);
+  return matches.map(({ lineNumber, line }) => `${lineNumber}: ${line}`);
+}
+```
+
+`rn_ferrum::run` does the search on a background thread, so the JavaScript thread stays free.
+A Rust error rejects the promise with a typed error.
+[Write modules](guide/writing-modules.md) shows the full example.
+
+## When to use it
+
+Use rn-ferrum when:
+
+- you have slow work, and JavaScript blocks the app while it does that work
+- you want to use a Rust crate in an app
+- you want the same code on iOS and on Android, with tests that need no phone.
+
+Do not use rn-ferrum when:
+
+- you need a user interface component. rn-ferrum has only functions, objects and callbacks.
+- you mainly need APIs of iOS or Android, such as the camera. Swift and Kotlin are better for that.
+- a maintained native module already does the work.
+- your app must run in Expo Go, on the web, on 32-bit Android or on the old architecture of React Native.
+- you cannot accept a pre-release. The code generator below rn-ferrum is one too.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph build["On your computer"]
+    rust["Rust code of your module"] --> generator["uniffi-bindgen-react-native"]
+    generator --> api["TypeScript API"]
+    generator --> library["Native libraries for iOS and Android"]
+  end
+  subgraph app["In the app"]
+    js["Your TypeScript code"] --> api2["TypeScript API"]
+    api2 --> player["@ubjs/react-native (JSI)"]
+    player --> module["Native library of your module"]
+    module --> pool["Background threads of rn_ferrum::run"]
+  end
+  api -.-> api2
+  library -.-> module
+```
+
+[How it works](guide/how-it-works.md) explains the parts.
+
+| Directory | Content |
+| --- | --- |
+| `crates/rn-ferrum` | the Rust crate: `run` and `CancelToken` |
+| `packages/cli` | the command line tool `ferrum` |
+| `modules/image` | `rn-ferrum-image`, which resizes JPEG and PNG images |
+| `examples/expo` | an app that uses the image module |
+| `examples/guide` | the code of the guides, with tests |
+
+## Quick start
+
+These steps test this repository on your computer.
+They need Node 22.13 or later, Bun, and Rust 1.88 or later from rustup.
+
+1. Run `bun install` in the root of the repository. This also builds the tool `ferrum`.
+2. Run `bun run check`. The first run also builds the code generator.
+3. Run `bunx ferrum doctor` in `modules/image`. It checks the tools that a build for phones needs.
+
+Then continue with a guide:
+
+| Guide | Use it to |
+| --- | --- |
+| [Use rn-ferrum in your repository](guide/use-in-your-repo.md) | install the packages from files, in an Expo app or an app without Expo |
+| [Your first module](guide/first-module.md) | make a module and call it from an app |
+| [Write modules](guide/writing-modules.md) | learn async work, errors, types, callbacks and the rules |
+| [Resize images](guide/image.md) | use `rn-ferrum-image` |
+| [How it works](guide/how-it-works.md) | learn the parts, the threads and the versions |
+| [Troubleshooting](guide/troubleshooting.md) | find the cause of a message |
+
+## Status and limits
+
+- The tests ran on one iOS simulator and one Android emulator, both arm64, in debug and release builds.
+- Nobody has tested a real phone, a Mac with an Intel processor, or a build on Linux.
+- The versions are fixed. See [Versions](guide/how-it-works.md#versions).
+- The generated code does not check numbers from JavaScript. See [Numbers](guide/writing-modules.md#numbers).
+- An abort is best effort. See [Cancellation](guide/writing-modules.md#cancellation).
+- The project has no license yet. The packages say `UNLICENSED`.
+
+[CHANGELOG.md](CHANGELOG.md) has the full list of known limits.

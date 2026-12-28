@@ -52,7 +52,8 @@ Platforms:
 Numbers:
 
 - The generated code does not check numbers from JavaScript.
-  A `u32` wraps at 2 to the power of 32, so 4294967297 becomes 1.
+  A number that does not fit its Rust type becomes a different number.
+  In a record, a `u32` wraps at 2 to the power of 32, so 4294967297 becomes 1.
   The code removes fractions, so 1.9 becomes 1.
 
 Images:

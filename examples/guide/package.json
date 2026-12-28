@@ -1,0 +1,25 @@
+{
+  "name": "my-native",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The module that the guides use as their example. Only for tests.",
+  "scripts": {
+    "test": "cargo test --locked --manifest-path rust/Cargo.toml && ferrum node-bindings && tsx --test test/*.test.mts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ubjs/core": "0.31.0-8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "~19.3.0",
+    "@ubjs/node": "0.31.0-8",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "rn-ferrum": "workspace:*",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "uniffi-bindgen-react-native": "0.31.0-8"
+  }
+}

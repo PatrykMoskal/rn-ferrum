@@ -10,6 +10,8 @@ const runtime = "crates/rn-ferrum";
 const image = "modules/image";
 const imageCrate = "modules/image/rust";
 const cli = "packages/cli";
+const guide = "examples/guide";
+const guideCrate = "examples/guide/rust";
 
 /** Each step is a directory and a command. */
 const first = [[cli, "bun run build"]];
@@ -19,10 +21,15 @@ const groups = {
     [runtime, "cargo clippy --locked --quiet --all-targets -- -D warnings"],
     [runtime, "cargo test --locked --quiet"],
   ],
-  "image module": [
+  "image module and guide": [
     [imageCrate, "cargo fmt --check"],
     [imageCrate, "cargo clippy --locked --quiet --all-targets -- -D warnings"],
     [image, "bun run test"],
+    // The guide uses the bindings that the tests of the image module make.
+    [guideCrate, "cargo fmt --check"],
+    [guideCrate, "cargo clippy --locked --quiet --all-targets -- -D warnings"],
+    [guide, "bun run test"],
+    [guide, "bun run typecheck"],
   ],
   CLI: [[cli, "bun run test"]],
   other: [
@@ -30,6 +37,7 @@ const groups = {
     [image, "bun run typecheck"],
     ["examples/expo", "bun run typecheck"],
     [".", "node scripts/notices.mjs --check"],
+    [".", "node scripts/check-docs.mjs"],
   ],
 };
 

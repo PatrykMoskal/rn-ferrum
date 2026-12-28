@@ -1,0 +1,177 @@
+# Resize images
+
+`rn-ferrum-image` makes JPEG and PNG images smaller, on a background thread.
+It has two functions.
+[Use rn-ferrum in your repository](use-in-your-repo.md) shows how to install it.
+
+The complete code of the examples is in [`examples/guide/app`](../examples/guide/app/image.ts).
+
+## resizeImageFile
+
+This function reads a file and writes a new file.
+Use it for photos, because the image does not go through JavaScript.
+
+```ts
+export async function makeThumbnail(photo: string, thumbnail: string): Promise<ImageSize> {
+  return resizeImageFile(photo, thumbnail, {
+    maxWidth: 400,
+    maxHeight: 400,
+    format: OutputFormat.Jpeg,
+    quality: 80,
+  });
+}
+```
+
+It returns the `width` and `height` of the new image.
+
+- Each argument is an absolute path or a `file://` URL.
+- `content://` and `ph://` URLs do not work. Copy such an image to a file first.
+- The directory of the output must exist.
+- The function replaces an output file that exists. The two arguments can name the same file.
+- If the output is a symbolic link, a regular file replaces the link. The file that it points to does not change.
+- After an error, the old output file is still complete.
+
+In an app with Expo, `expo-file-system` gives you a place for the output:
+
+```ts
+export async function thumbnailInCache(photoUri: string): Promise<string> {
+  const thumbnail = new File(Paths.cache, `thumbnail-${Date.now()}.jpg`);
+  await makeThumbnail(photoUri, thumbnail.uri);
+  return thumbnail.uri;
+}
+```
+
+`bun run check` checks only the types of this last example.
+
+## resizeImage
+
+This function gets the bytes of an image and returns the bytes of a new image.
+Use it for data that is already in memory, such as a download.
+
+```ts
+export async function downloadSmall(url: string): Promise<ResizedImage> {
+  const response = await fetch(url);
+  const photo = await response.arrayBuffer();
+  return resizeImage(photo, {
+    maxWidth: 800,
+    maxHeight: 600,
+    format: OutputFormat.Png,
+    quality: 100, // PNG ignores it, but it must be from 1 to 100.
+  });
+}
+```
+
+It returns `data` (an `ArrayBuffer`), `width` and `height`.
+JavaScript waits while the bytes are copied. See [Bytes or file paths](writing-modules.md#bytes-or-file-paths).
+
+## Options
+
+| Option | Values | Effect |
+| --- | --- | --- |
+| `maxWidth` | 1 to 16384 | the largest width of the new image |
+| `maxHeight` | 1 to 16384 | the largest height of the new image |
+| `format` | `OutputFormat.Jpeg` or `OutputFormat.Png` | the format of the new image |
+| `quality` | 1 to 100 | the JPEG quality. A higher number gives a larger file. PNG ignores it. |
+
+You must set all four options.
+The input format does not have to be the same as the output format.
+
+The new image:
+
+- keeps the ratio of width and height
+- is never larger than the original
+- has the correct orientation, because the function applies the EXIF orientation
+- keeps an RGB color profile, but no other metadata, such as the date or the location
+- has 8 bits for each color
+- has a white background if the original is transparent and the output is JPEG.
+
+## Cancellation
+
+Both functions accept an `AbortSignal`:
+
+```ts
+export async function makeThumbnails(photos: string[], signal: AbortSignal): Promise<string[]> {
+  const thumbnails: string[] = [];
+  // One after the other. A file that is ready stays, also after an abort.
+  for (const photo of photos) {
+    const thumbnail = `${photo}.small.jpg`;
+    const options = { maxWidth: 400, maxHeight: 400, format: OutputFormat.Jpeg, quality: 80 };
+    await resizeImageFile(photo, thumbnail, options, { signal });
+    thumbnails.push(thumbnail);
+  }
+  return thumbnails;
+}
+```
+
+The promise rejects with an error whose `name` is `AbortError`.
+An abort at the last moment can come too late.
+Then `resizeImageFile` still replaces the output file.
+
+## Errors
+
+```ts
+export function describeImageError(error: unknown): string {
+  if (error instanceof Error && ImageError.instanceOf(error)) {
+    switch (error.tag) {
+      case ImageError_Tags.InvalidOptions:
+        return `Wrong options: ${error.inner.reason}`;
+      case ImageError_Tags.UnsupportedFormat:
+        return "The image is not a JPEG or a PNG.";
+      case ImageError_Tags.TooLarge:
+        return "The image is too large.";
+      case ImageError_Tags.Decode:
+        return `The image is damaged: ${error.inner.reason}`;
+      case ImageError_Tags.Encode:
+        return `The result cannot be written as an image: ${error.inner.reason}`;
+      case ImageError_Tags.Io:
+        return `A file cannot be read or written: ${error.inner.reason}`;
+      case ImageError_Tags.Cancelled:
+        return "The resize stopped.";
+    }
+  }
+  return String(error);
+}
+```
+
+| Tag | Cause | `inner.reason` |
+| --- | --- | --- |
+| `InvalidOptions` | An option is out of its range. | yes |
+| `UnsupportedFormat` | The input is not a JPEG or a PNG. | no |
+| `TooLarge` | The image is larger than a [limit](#limits). | no |
+| `Decode` | The image is damaged or not complete. | yes |
+| `Encode` | The encoder failed. | yes |
+| `Io` | The function cannot read the input file or write the output file. | yes |
+| `Cancelled` | The caller aborted. Usually you get `AbortError` and not this tag. | no |
+
+[Errors](writing-modules.md#errors) explains `tag` and `inner`.
+
+## Limits
+
+- The input is JPEG or PNG. HEIC and WebP do not work. Photos of an iPhone can be HEIC.
+- The decoded pixels can be at most 256 MiB.
+  That is about 89 megapixels without transparency, and about 67 megapixels with it.
+- A progressive JPEG has a lower limit: about 28 to 43 megapixels. The exact number depends on how the file stores colors.
+- One side of the original can be at most 65535 pixels.
+- The input file can be at most 320 MiB.
+- The decoder is strict. It rejects a JPEG that is not complete, and some files that other programs show.
+
+### Memory
+
+All calls share a memory budget of 512 MiB.
+A call that does not fit waits until other calls are complete.
+Calls start in the sequence of the requests, so one large image delays the calls after it.
+A waiting call keeps its thread, so it can also delay small images.
+
+An image that needs more than the budget runs alone.
+A transparent image of 64 megapixels needs almost 1 GB for a short time.
+A phone with little memory can stop the app.
+
+The budget does not include `data` of calls that wait, or results that you keep.
+So do not start many calls of `resizeImage` at the same time.
+Use `resizeImageFile` for many images.
+
+### Files on Android
+
+The app must have permission to read the input and to write the output.
+On the Android 16 emulator, an app replaced its own files in Download, Pictures and DCIM without a permission.
+Nobody has tested files of other apps.
