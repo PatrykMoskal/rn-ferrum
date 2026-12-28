@@ -58,6 +58,27 @@ Do not use rn-ferrum when:
 - your app must run in Expo Go, on the web, on 32-bit Android or on the old architecture of React Native.
 - you cannot accept a pre-release. The code generator below rn-ferrum is one too.
 
+## Benchmark
+
+The task: make a JPEG of 800 × 600 from a photo of 12 megapixels.
+The longest stall is the longest time, in all runs, in which no JavaScript timer ran.
+
+| Method | iOS: time | iOS: longest stall | Android: time | Android: longest stall |
+| --- | --- | --- | --- | --- |
+| Rust (`rn-ferrum-image`), median of 10 runs | 44 ms | 18 ms | 40 ms | 22 ms |
+| No work, only a wait, median of 10 runs | 50 ms | 18 ms | 50 ms | 23 ms |
+| JavaScript (jpeg-js), 1 run | 5774 ms | 5774 ms | 4030 ms | 4030 ms |
+
+Read these notes before you use the figures:
+
+- The app was a release build. It ran on a simulator and an emulator, which use the processor of the Mac (M4 Pro). These are not figures of a phone.
+- Timers run at most one time per frame, about every 17 ms at 60 Hz. So compare the longest stall with the row that only waits.
+- The JavaScript library is jpeg-js, in Hermes, the JavaScript engine of React Native. It ran one time, without a warm-up.
+- The two methods use different filters, so the images are not equal.
+- Native modules for images exist too, and this table does not compare them.
+
+To measure on your own device, press **Run benchmark** in the app in `examples/expo`.
+
 ## Architecture
 
 ```mermaid
@@ -91,7 +112,7 @@ flowchart TB
 
 These steps test this repository on your computer.
 They need Node 22.13 or later, Bun, and Rust 1.88 or later from rustup.
-`bun run check` also needs about 2 GB of free disk space.
+`bun run check` also needs about 4 GB of free disk space.
 Builds for phones need several GB more.
 
 1. Run `bun install` in the root of the repository. This also builds the tool `ferrum`.
