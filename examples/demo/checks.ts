@@ -124,7 +124,11 @@ const checks: [name: string, check: () => Promise<string>][] = [
   ["free JS thread", freeJsThread],
 ];
 
-/** Runs each check on this device and logs FERRUM_OK, or FERRUM_FAIL for each failure. */
+/**
+ * Runs each check on this device. Logs FERRUM_CHECK with the details for each
+ * check that passes and FERRUM_FAIL for each that fails. If all pass, logs
+ * FERRUM_OK at the end.
+ */
 export async function runChecks(): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   // One at a time, so that no check disturbs the timing of another.
@@ -136,8 +140,9 @@ export async function runChecks(): Promise<CheckResult[]> {
     }
   }
 
-  const failures = results.filter((result) => !result.ok);
-  for (const { name, detail } of failures) console.log(`FERRUM_FAIL ${name}: ${detail}`);
-  if (failures.length === 0) console.log("FERRUM_OK");
+  for (const { name, ok, detail } of results) {
+    console.log(`${ok ? "FERRUM_CHECK" : "FERRUM_FAIL"} ${name}: ${detail}`);
+  }
+  if (results.every(({ ok }) => ok)) console.log("FERRUM_OK");
   return results;
 }
