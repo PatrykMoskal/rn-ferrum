@@ -1,8 +1,16 @@
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import type { Crate } from "./cargo.ts";
-import { projectDirectories } from "./hashes.ts";
+import { basename, join, resolve } from "node:path";
+import { localCrates, type Crate } from "./cargo.ts";
+import { parents, projectDirectories } from "./hashes.ts";
 
 // How the paths of this computer stay out of the binaries
 //
@@ -14,25 +22,40 @@ import { projectDirectories } from "./hashes.ts";
 // source of flags: RUSTFLAGS would remove the flags in the config of the module
 // and those that ubrn sets for Android. So a wrapper around rustc adds the flag
 // after all others. cargo does not see it: it does not compile a crate again
-// that it compiled without the wrapper. `checkPackage` finds such a binary.
+// that it compiled without the wrapper. `findPath` finds such a binary.
+
+/** A directory of this computer, and the text that replaces it. */
+export type Replacement = [directory: string, text: string];
 
 /**
- * The directories that can name the user, with the text that replaces them. If
- * a path starts with more than one, the last one counts, as for rustc and clang.
+ * The directories that can name the user or this computer. If a path starts
+ * with more than one, the last one counts, as for rustc and clang.
  */
-function replacements(root: string, crate: Crate): [directory: string, text: string][] {
+export function replacements(root: string, crate: Crate): Replacement[] {
   const { CARGO_HOME, RUSTUP_HOME } = process.env;
   const directories: [string | undefined, string][] = [
+    // These two can be outside the project and the home directory.
+    [crate.targetDir, "target"],
+    ...dependencies(crate).map((path): Replacement => [path, basename(path)]),
     [homedir(), "~"],
     [CARGO_HOME, "~/.cargo"],
     [RUSTUP_HOME, "~/.rustup"],
     [projectDirectories(root, crate.workspaceDir).at(-1), "."],
   ];
-  return directories.flatMap(([directory, text]): [string, string][] => {
+  return directories.flatMap(([directory, text]): Replacement[] => {
     // A short path such as / or /app names no user, and other text can contain it.
     if (!directory || directory.split("/").filter(Boolean).length < 2) return [];
     return [...new Set([directory, realPath(directory)])].map((path) => [path, text]);
   });
+}
+
+function dependencies(crate: Crate): string[] {
+  try {
+    return localCrates(crate, true);
+  } catch {
+    // `recordBuild` has the same problem, reports it and writes no record.
+    return [];
+  }
 }
 
 function realPath(path: string): string {
@@ -44,12 +67,22 @@ function realPath(path: string): string {
 }
 
 /** The environment for a build that keeps the paths of this computer out of the binary. */
-export function buildEnvironment(root: string, crate: Crate): NodeJS.ProcessEnv {
-  const paths = replacements(root, crate);
-  const env = { ...process.env };
+export function buildEnvironment(root: string, paths: Replacement[]): NodeJS.ProcessEnv {
+  return { ...process.env, ...cFlags(root, paths), RUSTC_WRAPPER: writeWrapper(root, paths) };
+}
 
+/** Writes the wrapper around rustc and returns its path. */
+function writeWrapper(root: string, paths: Replacement[]): string {
+  const rust = join(root, "rust");
+  const { RUSTC, RUSTC_WRAPPER, CARGO_BUILD_RUSTC_WRAPPER } = process.env;
+  const sysroot = execFileSync(RUSTC || "rustc", ["--print", "sysroot"], {
+    cwd: rust,
+    encoding: "utf8",
+  }).trim();
   // An empty RUSTC_WRAPPER turns off the wrapper in a cargo config.
-  const userWrapper = env.RUSTC_WRAPPER ?? env.CARGO_BUILD_RUSTC_WRAPPER;
+  let userWrapper = RUSTC_WRAPPER ?? CARGO_BUILD_RUSTC_WRAPPER;
+  // As cargo does, which ubrn starts in rust/. A name without a slash is in PATH.
+  if (userWrapper?.includes("/")) userWrapper = resolve(rust, userWrapper);
   const command = [
     "exec",
     ...(userWrapper ? [quote(userWrapper)] : []),
@@ -58,36 +91,84 @@ export function buildEnvironment(root: string, crate: Crate): NodeJS.ProcessEnv 
   ];
   const wrapper = join(root, ".ferrum", "rustc");
   mkdirSync(join(root, ".ferrum"), { recursive: true });
-  writeFileSync(wrapper, `${wrapperStart}${command.join(" ")}\n`);
+  // macOS removes the DYLD variables of cargo when it starts /bin/sh. Without
+  // this one, the tool of rustc that strips a library does not find LLVM.
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh
+# Written by ferrum record-build, see src/paths.ts in rn-ferrum.
+export DYLD_FALLBACK_LIBRARY_PATH=${quote(join(sysroot, "lib"))}":$HOME/lib:/usr/local/lib:/usr/lib"
+${command.join(" ")}
+`,
+  );
   chmodSync(wrapper, 0o755);
-  env.RUSTC_WRAPPER = wrapper;
-
-  // Build scripts pass these to the C compiler, and split them at spaces.
-  const flags = paths
-    .filter(([path]) => !/\s/.test(path))
-    .map(([path, text]) => `-ffile-prefix-map=${path}=${text}`);
-  const isFlags = /^((HOST|TARGET)_)?C(XX)?FLAGS(_.+)?$/;
-  for (const name of ["CFLAGS", "CXXFLAGS", ...Object.keys(process.env)]) {
-    if (isFlags.test(name)) env[name] = [process.env[name], ...flags].filter(Boolean).join(" ");
-  }
-  return env;
+  return wrapper;
 }
 
-// macOS removes the DYLD variables of cargo when it starts /bin/sh. Without this
-// one, the tool of rustc that strips a library does not find LLVM. $1 is rustc.
-const wrapperStart = `#!/bin/sh
-# Written by ferrum record-build, see src/paths.ts in rn-ferrum.
-export DYLD_FALLBACK_LIBRARY_PATH="\${1%/bin/rustc}/lib:$HOME/lib:/usr/local/lib:/usr/lib"
-`;
+/**
+ * The variables from which build scripts take the flags for the C compiler,
+ * with a flag for each path after the flags of the user.
+ */
+function cFlags(root: string, paths: Replacement[]): NodeJS.ProcessEnv {
+  const config = cFlagsConfig(root);
+  if (config) {
+    // A variable here can hide the one in the config, or the other way round.
+    console.warn(
+      `${config} can set flags for the C compiler, so ferrum does not add its own. ` +
+        "If the module compiles C code, the library can contain paths of this computer. " +
+        "ferrum searches for them after the build.",
+    );
+    return {};
+  }
+  // Build scripts split the flags at spaces, and clang splits a flag at the first `=`.
+  const isPlain = ([path]: Replacement) => !/[\s='"\\]/.test(path);
+  const left = paths.filter((path) => !isPlain(path)).map(([path]) => path);
+  if (left.length > 0) {
+    console.warn(
+      `ferrum cannot replace these paths in C code, because of a space, a quote, a backslash or ` +
+        `an equals sign: ${left.join(", ")}. ` +
+        "If the module compiles C code, the library can contain them. " +
+        "ferrum searches for them after the build.",
+    );
+  }
+  const flags = paths.filter(isPlain).map(([path, text]) => `-ffile-prefix-map=${path}=${text}`);
+  const names = ["CFLAGS", "CXXFLAGS", ...Object.keys(process.env)].filter((name) =>
+    /^((HOST|TARGET)_)?C(XX)?FLAGS(_.+)?$/.test(name),
+  );
+  return Object.fromEntries(
+    names.map((name) => [name, [process.env[name], ...flags].filter(Boolean).join(" ")]),
+  );
+}
+
+/**
+ * The first file that can give cargo flags for the C compiler. This only looks
+ * for the names, because it does not parse TOML. So a comment counts too.
+ */
+function cFlagsConfig(root: string): string | undefined {
+  const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
+  const directories = [...parents(join(root, "rust")).map((path) => join(path, ".cargo")), cargoHome];
+  const configs = directories.flatMap((path) => [join(path, "config.toml"), join(path, "config")]);
+  const contains = (path: string, text: RegExp) =>
+    existsSync(path) && text.test(readFileSync(path, "utf8"));
+  const ubrnConfig = join(root, "ubrn.config.yaml");
+  return (
+    configs.find((path) => contains(path, /C(XX)?FLAGS|^\s*["']?include\b/m)) ??
+    // `cargoExtras` can contain an option `--config` for cargo.
+    (contains(ubrnConfig, /--config\b/) ? ubrnConfig : undefined)
+  );
+}
 
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** The first file with a path of this computer, and the path. */
-export function findPath(root: string, crate: Crate, files: string[]): [string, string] | undefined {
-  const directories = replacements(root, crate).map(([directory]) => directory);
+export function findPath(
+  root: string,
+  paths: Replacement[],
+  files: string[],
+): [file: string, path: string] | undefined {
   for (const file of files) {
     const text = readFileSync(join(root, file), "latin1");
-    for (const directory of directories) {
+    for (const [directory] of paths) {
       // latin1 keeps each byte, so compare the bytes of the directory too.
       const start = text.indexOf(`${Buffer.from(directory).toString("latin1")}/`);
       if (start < 0) continue;

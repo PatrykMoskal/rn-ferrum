@@ -12,7 +12,7 @@ import { basename, dirname, join } from "node:path";
 import { libraryName, readCrate } from "./cargo.ts";
 import { changedFiles, hashFiles, hashSources, type Hashes } from "./hashes.ts";
 import type { Platform } from "./machine.ts";
-import { buildEnvironment, findPath } from "./paths.ts";
+import { buildEnvironment, findPath, replacements } from "./paths.ts";
 
 // How the check finds stale output
 //
@@ -27,6 +27,15 @@ import { buildEnvironment, findPath } from "./paths.ts";
 // that the binaries are missing. Any change counts, also of a comment: UniFFI
 // puts the documentation of a function in its checksum, and an app stops when
 // the checksums in the bindings and in the binary differ.
+//
+// The record also names the first binary that contains a path of the computer
+// that built it. Only that computer knows its paths, and another one can pack.
+
+interface BuildRecord {
+  hashes: Hashes;
+  /** A binary, never the path in it: that can name the user. */
+  fileWithPath?: string;
+}
 
 const labels = { ios: "iOS", android: "Android" };
 const bindings = "src/generated";
@@ -87,7 +96,8 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   const oldOutput = new Map(Object.keys(readOutput()).map((path) => [path, version(root, path)]));
   const [program, ...args] = command;
   // If this fails, the old record stays. It still fits output that did not change.
-  const env = buildEnvironment(root, crate);
+  const paths = replacements(root, crate);
+  const env = buildEnvironment(root, paths);
   execFileSync(program!, args, { cwd: root, env, stdio: "inherit" });
 
   if (!before) {
@@ -119,9 +129,20 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
     );
   }
 
-  const record = recordPath(root, platform);
-  mkdirSync(dirname(record), { recursive: true });
-  writeFileSync(record, `${JSON.stringify({ ...sources, ...output }, null, 2)}\n`);
+  const found = findPath(root, paths, Object.keys(output));
+  if (found) {
+    const [file, path] = found;
+    console.warn(
+      `${file} contains the path ${path}, which names a directory of this computer. ` +
+        `Before you publish, run \`cargo clean\` in rust/, and then the script build:${platform}. ` +
+        "If the path is still there, look for `env!` in the Rust code, or for a build script " +
+        "that writes the path.",
+    );
+  }
+  const record: BuildRecord = { hashes: { ...sources, ...output }, fileWithPath: found?.[0] };
+  const file = recordPath(root, platform);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 }
 
 /**
@@ -158,31 +179,32 @@ export function checkPackage(moduleDir: string): string[] {
     }
     const output = hashFiles(root, codeOutput(library, platform));
     const problem = recordProblem(root, platform, { ...sources, ...output });
-    if (problem) {
-      problems.push(`${problem} ${runScript(platform)}`);
-      // The new build can remove the paths too.
-      continue;
-    }
-    const found = findPath(root, crate, Object.keys(output));
-    if (found) {
-      const [file, path] = found;
-      problems.push(
-        `${file} contains the path ${path}, which names a directory of this computer. ` +
-          `Run \`cargo clean\` in rust/, and then the script build:${platform}. ` +
-          "If the path is still there, look for `env!` in the Rust code, or for a build script " +
-          "that writes the path.",
-      );
-    }
+    if (problem) problems.push(problem);
   }
   return problems;
 }
 
 function recordProblem(root: string, platform: Platform, current: Hashes): string | null {
-  const record = recordPath(root, platform);
-  if (!existsSync(record)) return `ferrum has no record of the last ${labels[platform]} build.`;
-  const changed = changedFiles(JSON.parse(readFileSync(record, "utf8")), current);
-  if (changed.length === 0) return null;
-  return `Changed since the last ${labels[platform]} build: ${shortList(changed)}.`;
+  const file = recordPath(root, platform);
+  const record: Partial<BuildRecord> = existsSync(file)
+    ? JSON.parse(readFileSync(file, "utf8"))
+    : {};
+  // Also a record of an older version of ferrum, which had only the hashes.
+  if (!record.hashes) {
+    return `ferrum has no record of the last ${labels[platform]} build. ${runScript(platform)}`;
+  }
+  const changed = changedFiles(record.hashes, current);
+  if (changed.length > 0) {
+    return `Changed since the last ${labels[platform]} build: ${shortList(changed)}. ${runScript(platform)}`;
+  }
+  if (record.fileWithPath) {
+    return (
+      `${record.fileWithPath} contains a path of the computer that built it. ` +
+      `Run \`cargo clean\` in rust/, and then the script build:${platform}. ` +
+      "If the path is still there, the build prints it."
+    );
+  }
+  return null;
 }
 
 const runScript = (platform: Platform) => `Run the script build:${platform}.`;

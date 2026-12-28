@@ -77,7 +77,7 @@ function workspaceManifests(crateDir: string): string[] {
 }
 
 /** The directory and all directories above it. */
-function parents(directory: string): string[] {
+export function parents(directory: string): string[] {
   const parent = dirname(directory);
   return parent === directory ? [directory] : [directory, ...parents(parent)];
 }

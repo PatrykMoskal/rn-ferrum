@@ -18,7 +18,7 @@ The TypeScript API comes from the Rust code.
 | Android NDK | 28 or later |
 | Xcode and CocoaPods | for iOS, only on a Mac |
 
-You can build on macOS and Linux.
+You can build on macOS. The tools are also written for Linux, but nobody has tried a build there.
 The command `ferrum doctor` checks these tools and tells you how to install what is missing.
 
 An app that uses the module needs these versions or later.
@@ -78,16 +78,24 @@ Then `ferrum record-build` prints a warning, and you must build again before you
 The Rust compiler writes the paths of source files into the native code.
 These paths can contain your user name.
 `ferrum record-build` replaces your home directory with `~` and the root of the project with `.`.
+It also replaces the target directory of Cargo, and the directories of crates that you use by `path`.
 It keeps your `rustflags` and a compiler wrapper from the environment variable `RUSTC_WRAPPER`.
 It does not use a `rustc-wrapper` from a Cargo config file.
 A build without `ferrum record-build` keeps the paths, and Cargo uses its results again.
-If `ferrum check-package` finds a path, run `cargo clean` in `rust/` and build again.
+At the end, `ferrum record-build` looks for such paths in the native code, prints the first one, and records the file.
+`ferrum check-package` then stops `npm pack`, also on another computer.
+Run `cargo clean` in `rust/` and build again.
 
 ### Your own compiler flags
 
 Put flags for Android in `target.<target>.rustflags` in a Cargo config file, such as `rust/.cargo/config.toml`.
 Do not use the environment variable `RUSTFLAGS`, because Cargo then ignores the flags that an Android build needs.
 For the same reason, `build.rustflags` has no effect on Android.
+
+For C code, `ferrum record-build` adds its flags to `CFLAGS` and `CXXFLAGS`, after the flags in your environment.
+It adds nothing if a Cargo config file sets such a variable or includes another file, so your flags stay.
+It also leaves out a path with a space, a quote, a backslash or an equals sign.
+Then it prints a warning, and paths of your computer can stay in the C code.
 
 ### Licenses of other projects
 

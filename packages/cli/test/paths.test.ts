@@ -1,6 +1,6 @@
 // Paths of this computer must not be in the binaries. These tests run cargo.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { checkPackage, recordBuild } from "../dist/package.js";
@@ -71,7 +71,15 @@ const build = (module: string, script = compile) =>
   recordBuild(module, "ios", [process.execPath, "-e", script]);
 
 const pathProblems = (module: string) =>
-  checkPackage(module).filter((problem) => problem.includes("contains the path"));
+  checkPackage(module).filter((problem) => problem.includes("contains a path"));
+
+const readBinary = (module: string) => readFileSync(join(module, binary), "latin1");
+
+/** Collects the warnings, so that they are not in the output of the tests. */
+function warnings(t: TestContext): () => string[] {
+  const { mock } = t.mock.method(console, "warn", () => {});
+  return () => mock.calls.map((call) => String(call.arguments[0]));
+}
 
 test("a build has no paths of this computer", (t) => {
   const module = newModule(t);
@@ -120,13 +128,145 @@ test("the C compiler of a build script gets the paths too, after the flags of th
   assert.match(flags[2]!, /^-DMINE /);
 });
 
-test("check-package finds a path that the code itself contains", (t) => {
+test("a relative compiler wrapper and a wrapper for the workspace", (t) => {
+  // Not /bin/sh: macOS would again remove the variable that the wrapper of ferrum
+  // sets. The log is not in rust/, because that would change the sources.
+  const log = `#!${process.execPath}
+    const { basename, join } = require("node:path");
+    const [, script, program, ...args] = process.argv;
+    require("node:fs").writeFileSync(join(__dirname, "../..", basename(script) + ".log"), "");
+    const { status } = require("node:child_process").spawnSync(program, args, { stdio: "inherit" });
+    process.exit(status);`;
+  const module = newModule(t, {
+    "my-module/rust/tools/w": log,
+    "my-module/rust/tools/workspace": log,
+  });
+  chmodSync(join(module, "rust/tools/w"), 0o755);
+  chmodSync(join(module, "rust/tools/workspace"), 0o755);
+  // cargo runs in rust/, and starts a relative path from there.
+  setEnv(t, { CARGO_BUILD_RUSTC_WRAPPER: "tools/w", RUSTC_WORKSPACE_WRAPPER: "tools/workspace" });
+  build(module);
+  // The log has a warning about the job server, as node does not pass its files on.
+  assert.doesNotMatch(readFileSync(join(module, "cargo.log"), "utf8"), /objcopy/);
+  assert.ok(existsSync(join(module, "w.log")));
+  assert.ok(existsSync(join(module, "workspace.log")));
+  assert.ok(readBinary(module).includes("./helper/src/lib.rs"));
+});
+
+/** Writes the flags that a build script gets to flags/<name> in the module. */
+const printFlags = `fn main() {
+  std::fs::create_dir_all("../flags").unwrap();
+  for (name, value) in std::env::vars() {
+    if name.contains("FLAGS") { std::fs::write(std::path::Path::new("../flags").join(name), value).unwrap(); }
+  }
+}`;
+const variables = ["CFLAGS", "CXXFLAGS", "TARGET_CFLAGS", "HOST_CFLAGS", "CFLAGS_aarch64_linux_android"];
+const inRust = "my-module/rust/.cargo/config.toml";
+const configs: [name: string, variable: string, files: Record<string, string>][] = [
+  ...variables.map((variable): [string, string, Record<string, string>] => [
+    `${variable} in a cargo config`,
+    variable,
+    { [inRust]: `[env]\n${variable} = "-DMINE"\n` },
+  ]),
+  ["force", "CFLAGS", { [inRust]: '[env]\nCFLAGS = { value = "-DMINE", force = true }\n' }],
+  ["a config above the project", "CFLAGS", { ".cargo/config.toml": '[env]\nCFLAGS = "-DMINE"\n' }],
+  ["CARGO_HOME", "CFLAGS", { "cargo-home/config.toml": '[env]\nCFLAGS = "-DMINE"\n' }],
+];
+for (const [name, variable, files] of configs) {
+  test(`the C flags of the user stay: ${name}`, (t) => {
+    const module = newModule(t, { "my-module/rust/build.rs": printFlags, ...files });
+    setEnv(t, { CARGO_HOME: join(module, "../cargo-home") });
+    const warned = warnings(t);
+    build(module);
+    assert.equal(readFileSync(join(module, "flags", variable), "utf8"), "-DMINE");
+    assert.equal(warned().length, 1);
+    assert.match(warned()[0]!, /config.*C code/s);
+    // The Rust paths do not depend on this.
+    assert.ok(readBinary(module).includes("./helper/src/lib.rs"));
+  });
+}
+
+test("a cargo config that includes a file, and cargo options in ubrn.config.yaml", (t) => {
+  for (const files of [
+    { [inRust]: 'include = [{ path = "more.toml", optional = true }]\n' },
+    { "my-module/ubrn.config.yaml": "ios:\n  cargoExtras: [--config, more.toml]\n" },
+  ]) {
+    const module = newModule(t, files);
+    const warned = warnings(t);
+    build(module, `${compile}\nwrite("flags", String(process.env.CFLAGS));`);
+    assert.equal(readFileSync(join(module, "flags"), "utf8"), "undefined");
+    assert.equal(warned().length, 1);
+    t.mock.restoreAll();
+  }
+});
+
+test("a directory with a space or an equals sign", (t) => {
+  for (const name of ["my project", "a=b"]) {
+    const root = join(realpathSync(directory(t)), name);
+    cpSync(join(newModule(t), ".."), root, { recursive: true });
+    const module = join(root, "my-module");
+    const warned = warnings(t);
+    build(module, `${compile}\nwrite("flags", process.env.CFLAGS);`);
+    const text = readBinary(module);
+    assert.ok(!text.includes(root), name);
+    assert.ok(text.includes("./helper/src/lib.rs"), name);
+    assert.ok(!readFileSync(join(module, "flags"), "utf8").includes(root), name);
+    assert.equal(warned().length, 1);
+    assert.ok(warned()[0]!.includes(root), warned()[0]);
+    t.mock.restoreAll();
+  }
+});
+
+test("a target directory and a crate outside the project and the home directory", (t) => {
+  const root = realpathSync(directory(t));
+  const module = newModule(t, {
+    "my-module/rust/build.rs":
+      'fn main() { let dir = std::env::var("OUT_DIR").unwrap();' +
+      'std::fs::write(dir + "/made.rs", "pub const MADE: &str = file!();").unwrap(); }',
+    "my-module/rust/src/lib.rs":
+      'include!(concat!(env!("OUT_DIR"), "/made.rs"));\n' +
+      keep("in_module", "helper::FILE") +
+      keep("made", "MADE"),
+  });
+  cpSync(join(module, "../helper"), join(root, "far/helper"), { recursive: true });
+  const manifest = join(module, "rust/Cargo.toml");
+  writeFiles(module, {
+    "rust/Cargo.toml": readFileSync(manifest, "utf8").replace("../../helper", join(root, "far/helper")),
+  });
+  setEnv(t, { CARGO_TARGET_DIR: join(root, "far/target") });
+  build(module, compile.replaceAll("rust/target", join(root, "far/target")));
+  const text = readBinary(module);
+  assert.ok(!text.includes(root));
+  assert.ok(text.includes("helper/src/lib.rs"));
+  assert.ok(text.includes("made.rs"));
+  assert.deepEqual(pathProblems(module), []);
+});
+
+test("a path in the code: the build names it, and check-package knows it on another computer", (t) => {
   const module = newModule(t, {
     "my-module/rust/src/lib.rs": keep("in_module", 'env!("CARGO_MANIFEST_DIR")'),
   });
+  const root = join(module, "..");
+  const warned = warnings(t);
   build(module);
-  const problems = pathProblems(module);
+  assert.equal(warned().length, 1);
+  assert.ok(warned()[0]!.includes(`${binary} contains the path ${root}/`), warned()[0]);
+  assert.match(warned()[0]!, /cargo clean.*build:ios/s);
+
+  const copy = realpathSync(directory(t));
+  cpSync(root, copy, { recursive: true });
+  const other = join(copy, "my-module");
+  const problems = pathProblems(other);
   assert.equal(problems.length, 1);
-  assert.ok(problems[0]!.startsWith(`${binary} contains the path ${join(module, "..")}/`), problems[0]);
-  assert.match(problems[0]!, /cargo clean.*build:ios/s);
+  assert.ok(problems[0]!.startsWith(`${binary} contains a path of the computer that built it`), problems[0]);
+  assert.ok(!readFileSync(join(other, ".ferrum/builds/ios.json"), "utf8").includes(root));
+});
+
+test("a record of an older version of ferrum does not count", (t) => {
+  const module = newModule(t);
+  build(module);
+  const path = join(module, ".ferrum/builds/ios.json");
+  const { hashes } = JSON.parse(readFileSync(path, "utf8"));
+  writeFiles(module, { ".ferrum/builds/ios.json": JSON.stringify(hashes) });
+  assert.ok(checkPackage(module).some((problem) => problem.includes("no record of the last iOS build")));
 });
