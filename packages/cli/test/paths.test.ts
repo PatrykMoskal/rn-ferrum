@@ -1,6 +1,16 @@
 // Paths of this computer must not be in the binaries. These tests run cargo.
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+} from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { checkPackage, recordBuild } from "../dist/package.js";
@@ -226,6 +236,50 @@ for (const [name, variable, files] of configs) {
     assert.ok(readBinary(module).includes("./helper/src/lib.rs"));
   });
 }
+
+/** Builds the module, and checks that a build script gets only the flag of the user. */
+function assertFlagsStay(t: TestContext, module: string): void {
+  const warned = warnings(t);
+  build(module);
+  assert.equal(readFileSync(join(module, "flags/CFLAGS"), "utf8"), "-DMINE");
+  assert.equal(warned().length, 1);
+}
+const setsFlags = '[env]\nCFLAGS = "-DMINE"\n';
+
+test("the C flags of the user stay: a relative CARGO_HOME", (t) => {
+  // cargo runs in rust/, and starts the path from there. The tests run elsewhere.
+  const module = newModule(t, {
+    "my-module/rust/build.rs": printFlags,
+    "cargo-home/config.toml": setsFlags,
+  });
+  setEnv(t, { CARGO_HOME: "../../cargo-home" });
+  assertFlagsStay(t, module);
+});
+
+test("the C flags of the user stay: an empty CARGO_HOME", (t) => {
+  // cargo then uses .cargo in the home directory. HOME moves it for the test,
+  // and RUSTUP_HOME keeps the toolchains.
+  const rustup = process.env.RUSTUP_HOME || join(homedir(), ".rustup");
+  const module = newModule(t, {
+    "my-module/rust/build.rs": printFlags,
+    "home/.cargo/config.toml": setsFlags,
+  });
+  setEnv(t, { CARGO_HOME: "", HOME: join(module, "../home"), RUSTUP_HOME: rustup });
+  assertFlagsStay(t, module);
+});
+
+test("the C flags of the user stay: rust/ is a symlink", (t) => {
+  // cargo sees the real path of its directory, so it reads the config above that.
+  const module = newModule(t, { "my-module/rust/build.rs": printFlags });
+  const far = realpathSync(directory(t));
+  writeFiles(far, { ".cargo/config.toml": setsFlags });
+  cpSync(join(module, "../helper"), join(far, "helper"), { recursive: true });
+  mkdirSync(join(far, "crates"));
+  renameSync(join(module, "rust"), join(far, "crates/rust"));
+  symlinkSync(join(far, "crates/rust"), join(module, "rust"), "dir");
+  writeFiles(far, { "crates/rust/build.rs": printFlags.replaceAll("../flags", join(module, "flags")) });
+  assertFlagsStay(t, module);
+});
 
 test("the option --config for cargo in ubrn.config.yaml", (t) => {
   const module = newModule(t, {

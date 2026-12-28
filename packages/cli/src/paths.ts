@@ -148,8 +148,12 @@ function cFlags(root: string, paths: Replacement[]): NodeJS.ProcessEnv {
  * is better than a lost flag.
  */
 function cFlagsConfig(root: string): string | undefined {
-  const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
-  const directories = [...parents(join(root, "rust")).map((path) => join(path, ".cargo")), cargoHome];
+  const rust = join(root, "rust");
+  // As cargo does, which ubrn starts in rust/. An empty variable does not count.
+  const cargoHome = resolve(rust, process.env.CARGO_HOME || join(homedir(), ".cargo"));
+  // If rust/ is a symlink, cargo sees only the real path.
+  const above = [...parents(rust), ...parents(realPath(rust))];
+  const directories = [...above.map((path) => join(path, ".cargo")), cargoHome];
   const configs = directories.flatMap((path) => [join(path, "config.toml"), join(path, "config")]);
   const contains = (path: string, text: RegExp) =>
     existsSync(path) && text.test(readFileSync(path, "utf8"));
