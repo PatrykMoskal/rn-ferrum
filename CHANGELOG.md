@@ -1,0 +1,66 @@
+# Changelog
+
+The crate `rn-ferrum`, the npm package `rn-ferrum` and the npm package `rn-ferrum-image` always have the same version.
+
+## 1.0.0-rc.1
+
+This is the first release candidate.
+Test it in your app before you use it in production.
+
+The code generator that rn-ferrum uses, `uniffi-bindgen-react-native`, is itself a pre-release.
+This version works only with `uniffi-bindgen-react-native` and `@ubjs/*` 0.31.0-8, and with UniFFI 0.31.
+
+### What is included
+
+The Rust crate `rn-ferrum`:
+
+- `run` does slow work on a background thread, so the JavaScript thread stays free.
+- An `AbortSignal` in JavaScript sets a token. Your Rust code reads the token and stops.
+- A panic in Rust rejects the promise. The app does not stop.
+
+The command line tool `ferrum`:
+
+- `create` writes a new module with a Rust crate, tests and build scripts.
+- `doctor` checks the tools on your computer and tells you how to install what is missing.
+- `node-bindings` lets you test a module in Node, without a phone.
+- `record-build` runs a build and records what it used. It also keeps the paths of your computer out of the native library.
+- `check-package` stops `npm pack` when a build is missing or old, or when a file contains a path of your computer.
+
+The module `rn-ferrum-image`:
+
+- `resizeImage` and `resizeImageFile` make JPEG and PNG images smaller.
+- They apply the EXIF orientation and keep the color profile.
+- All calls share one memory budget.
+
+### Known limits
+
+Platforms:
+
+- The tests ran only on an iOS simulator and on an Android emulator, both arm64. No test ran on a real phone.
+- Expo Go does not work. Use a development build.
+- The web is not supported.
+- 32-bit Android is not supported. The ABIs are `arm64-v8a` and `x86_64`.
+- You can build modules only on macOS and Linux, and for iOS only on macOS.
+
+Numbers:
+
+- The generated code does not check numbers from JavaScript.
+  A `u32` wraps at 2 to the power of 32, so 4294967297 becomes 1.
+  The code removes fractions, so 1.9 becomes 1.
+
+Images:
+
+- HEIC and WebP do not work. Only JPEG and PNG do.
+- The input is bytes, a path or a `file://` URL. `content://` and `ph://` do not work.
+- `maxWidth` and `maxHeight` can be at most 16384.
+- The decoded pixels of an image can be at most 256 MiB.
+  A larger image rejects with `ImageError.TooLarge`.
+- A very large image with transparency can need about 1 GB of memory for a short time.
+  Such an image runs alone, but a phone with little memory can stop the app.
+- A call that waits for memory keeps its thread.
+  So it can delay other work of the module, also work that needs little memory.
+- An abort at the last moment can come too late. Then `resizeImageFile` still replaces the output file.
+
+License:
+
+- The project has no license yet. The packages say `UNLICENSED`.
