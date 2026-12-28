@@ -180,7 +180,8 @@ export function checkPackage(moduleDir: string): string[] {
   const complete = (["ios", "android"] as const).filter((platform) => {
     const missing = missingFiles(root, platformFiles(library, platform));
     problems.push(...missing.map((path) => `${path} is missing. ${runScript(platform)}`));
-    if (missing.some(isInSimulatorSlice)) problems.push(simulatorHint);
+    // Without any build for iOS, the setting is not the problem.
+    if (missing.length > 0 && missing.every(isInSimulatorSlice)) problems.push(simulatorHint);
     return missing.length === 0;
   });
   for (const platform of complete) {

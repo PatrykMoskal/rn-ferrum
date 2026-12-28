@@ -111,7 +111,6 @@ test("a module that was not built names each missing part", (t) => {
     ...[...iosFiles, "*.podspec"].map(
       (path) => `${path} is missing. Run the script build:ios.`,
     ),
-    simulatorHint,
     ...[
       androidBinary("arm64-v8a"),
       androidBinary("x86_64"),
