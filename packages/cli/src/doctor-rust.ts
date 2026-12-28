@@ -38,7 +38,7 @@ export function checkRust(machine: Machine, platforms: Platform[]): CheckResult[
   ];
   if (platforms.includes("android")) {
     const ok = Boolean(run("cargo", "ndk", "--version"));
-    results.push(checkWith("cargo-ndk", ok, "cargo install cargo-ndk"));
+    results.push(checkWith("cargo-ndk", ok, "cargo install cargo-ndk --version 4.1.2 --locked"));
   }
   return results;
 }

@@ -26,7 +26,6 @@ const commands: Record<string, string> = {
   [`rustc +${toolchain} --version`]: "rustc 1.90.0 (1159e78c4 2025-09-14)\n",
   [`cargo +${toolchain} ndk --version`]: "cargo-ndk 4.1.2",
   [targetList]: targets.join("\n") + "\n",
-  "bun --version": "1.4.4",
   "which cargo": "/home/me/.cargo/bin/cargo",
   "xcodebuild -version": "Xcode 27.0",
   "pod --version": "1.16.2",
@@ -83,7 +82,7 @@ const names = (results: CheckResult[]) => results.map((result) => result.name);
 test("complete Mac passes all checks", () => {
   const results = checkMachine(fakeMachine());
   assert.deepEqual(failed(results), []);
-  assert.equal(results.length, 14);
+  assert.equal(results.length, 13);
 });
 
 test("each Mac needs the simulator targets of both processors", () => {
@@ -107,14 +106,9 @@ test("missing Rust target", () => {
   assert.equal(onlyFailure(machine).fix, "rustup target add aarch64-linux-android");
 });
 
-test("missing Bun", () => {
-  const machine = fakeMachine({ commands: { "bun --version": null } });
-  assert.match(onlyFailure(machine).fix!, /https:\/\/bun\.sh/);
-});
-
 test("missing cargo-ndk", () => {
   const machine = fakeMachine({ commands: { [`cargo +${toolchain} ndk --version`]: null } });
-  assert.equal(onlyFailure(machine).fix, "cargo install cargo-ndk");
+  assert.equal(onlyFailure(machine).fix, "cargo install cargo-ndk --version 4.1.2 --locked");
 });
 
 test("Rust 1.87 fails, 1.88 and 1.100 pass", () => {
@@ -257,7 +251,7 @@ test("Linux skips Xcode and iOS targets", () => {
   });
   const results = checkMachine(machine);
   assert.deepEqual(failed(results), []);
-  assert.equal(results.length, 9);
+  assert.equal(results.length, 8);
 });
 
 test("--ios and --android limit the checks", () => {
@@ -265,7 +259,6 @@ test("--ios and --android limit the checks", () => {
   const android = names(checkMachine(fakeMachine(), ["android"]));
   assert.deepEqual(ios, [
     "Node 22.13 or later",
-    "Bun",
     "Rust from rustup",
     "Rust 1.88 or later",
     "Rust target aarch64-apple-ios",
@@ -276,7 +269,6 @@ test("--ios and --android limit the checks", () => {
   ]);
   assert.deepEqual(android, [
     "Node 22.13 or later",
-    "Bun",
     "Rust from rustup",
     "Rust 1.88 or later",
     "Rust target aarch64-linux-android",
