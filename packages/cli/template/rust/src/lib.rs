@@ -12,8 +12,8 @@ pub enum PrimeError {
 }
 
 /// Counts the prime numbers from 2 to `limit`.
-// `limit` is wider than a small range needs: the generated converter wraps a
-// number that does not fit its type. Check ranges here, in Rust.
+// Check ranges here, in Rust. The generated code changes a number that does not
+// fit its type, and does not report it.
 #[uniffi::export]
 pub async fn count_primes(limit: u32) -> Result<u32, PrimeError> {
     if limit > MAX_LIMIT {

@@ -151,7 +151,9 @@ If it does not, React Native does not link that package.
 ```ts
 import { countPrimes } from "{{name}}";
 
-const count = await countPrimes(1_000_000);
+export async function primesBelowOneMillion(): Promise<number> {
+  return countPrimes(1_000_000);
+}
 ```
 
 ## Rules for your Rust code
@@ -166,7 +168,10 @@ A plain `async fn` is not enough: it runs on the JavaScript thread and blocks it
 A caller can pass an `AbortSignal` to each async function.
 
 ```ts
-const count = await countPrimes(1_000_000, { signal: controller.signal });
+/** `signal` comes from an `AbortController`. */
+export async function manyPrimes(signal: AbortSignal): Promise<number> {
+  return countPrimes(50_000_000, { signal });
+}
 ```
 
 Rust cannot stop a thread from outside.
@@ -178,7 +183,27 @@ Return when it gives `true`.
 The generated code does not check that a number fits its Rust type.
 A number that does not fit becomes a different number.
 For example, 257 in a `u8` field of a record becomes 1.
+In a record, 4294967297 arrives as 1 in a `u32` field.
+A range check in Rust then accepts it.
 The code also removes fractions.
 
 1. Use `u32` or a wider type for numbers from JavaScript.
 2. Check ranges in Rust.
+3. If Rust must find each wrong number, use `f64`, and check the value before you convert it:
+
+```rust
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum VolumeError {
+    #[error("the volume must be a whole number from 0 to 100")]
+    OutOfRange,
+}
+
+/// `f64` holds each number of JavaScript, so Rust sees what the caller sent.
+#[uniffi::export]
+pub fn checked_volume(volume: f64) -> Result<u32, VolumeError> {
+    if !(0.0..=100.0).contains(&volume) || volume.fract() != 0.0 {
+        return Err(VolumeError::OutOfRange);
+    }
+    Ok(volume as u32)
+}
+```
