@@ -40,16 +40,23 @@ identity() {
   ps -o pid=,lstart= -p "$1" | sed 's/^ *//; s/ *$//'
 }
 
-# True if the process is a child of this script, so this script started it.
-is_child() {
-  [ "$(ps -o ppid= -p "$1" | tr -d ' ')" = $$ ]
+# The shell of the caller can become this script with `exec`. Then the processes
+# that it started before are children of this script too. They are not ours.
+foreign=$(for child in $(pgrep -P $$ || true); do identity "$child"; done)
+
+# True if the process is a child that this script started.
+is_ours() {
+  [ "$(ps -o ppid= -p "$1" | tr -d ' ')" = $$ ] &&
+    ! grep -Fx -e "$(identity "$1")" <<<"$foreign" >/dev/null
 }
 
-# Prints the identity of a process and of all its descendants.
-process_tree() {
+# Pauses a process and then its descendants, and prints their identities. A
+# paused parent starts no new process, so none is missing.
+freeze() {
   local child
-  for child in $(pgrep -P "$1" || true); do process_tree "$child"; done
+  kill -STOP "$1" 2>/dev/null || return 0
   identity "$1" || true
+  for child in $(pgrep -P "$1" || true); do freeze "$child"; done
 }
 
 # Usage: signal <signal> <identities>. False if none of the processes runs.
@@ -65,15 +72,20 @@ signal() {
 }
 
 stop() {
-  local tree
-  is_child "$1" || return 0
-  tree=$(process_tree "$1")
+  local tree process rest=""
+  is_ours "$1" || return 0
+  tree=$(freeze "$1")
   signal TERM "$tree" || true
+  signal CONT "$tree" || true
   for _ in $(seq 50); do
     signal 0 "$tree" || break
     sleep 0.2
   done
-  signal KILL "$tree" || true
+  # What still runs ignores TERM, and can have new descendants.
+  while read -r process; do
+    if signal 0 "$process"; then rest+=$(freeze "${process%% *}")$'\n'; fi
+  done <<<"$tree"
+  signal KILL "$rest" || true
   wait "$1" 2>/dev/null || true
 }
 
@@ -414,7 +426,7 @@ wait_for_metro() {
   start_metro >"$logs/metro.log" 2>&1 </dev/null &
   metro=$!
   for _ in $(seq 60); do
-    is_child "$metro" || fail "Metro stopped. Log: $logs/metro.log"
+    is_ours "$metro" || fail "Metro stopped. Log: $logs/metro.log"
     if curl -fsS -m 5 -i "http://localhost:$port/status" >"$headers" 2>/dev/null; then
       grep -F "$work/$app" "$headers" >/dev/null || fail "Another Metro uses port $port."
       echo "ok    metro"
@@ -461,7 +473,7 @@ run_app() {
 
   deadline=$((SECONDS + limit))
   while [ -z "$result" ] && [ $SECONDS -lt $deadline ]; do
-    is_child "$reader" || fail "The log of the device stopped. Log: $log"
+    is_ours "$reader" || fail "The log of the device stopped. Log: $log"
     if grep -E 'FERRUM_FAIL' "$log" >/dev/null; then
       result=FERRUM_FAIL
     elif grep -E '(^|[^A-Z_])FERRUM_OK *$' "$log" >/dev/null; then
