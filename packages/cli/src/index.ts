@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { cliVersion, createModule } from "./create.ts";
+import { cliVersion, createModule, isPacked } from "./create.ts";
 import { checkMachine } from "./doctor.ts";
 import { thisMachine, type Platform } from "./machine.ts";
 import { nodeBindings } from "./node-bindings.ts";
@@ -69,7 +69,13 @@ function create(args: string[]): void {
   if (name === undefined || extra.length > 0) throw new Error(usage);
   const moduleDir = createModule({ name, parentDir: process.cwd(), localRepo: values.local });
   console.log(`Created ${relative(process.cwd(), moduleDir)}. Read its README.md.`);
-  if (values.local !== undefined) {
+  if (values.local === undefined) return;
+  if (isPacked(values.local)) {
+    console.log(
+      `\nThe module refers to ${values.local} with relative paths. ` +
+        "Keep both in the same repository, and commit both.",
+    );
+  } else {
     console.log(
       `\nThe module refers to a directory on this computer. Before you share it, use the ` +
         `versions of rn-ferrum in place of the paths:\n` +

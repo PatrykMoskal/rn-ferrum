@@ -153,6 +153,30 @@ test("a wrong --local path creates nothing", (t) => {
   assert.deepEqual(readdirSync(parentDir), []);
 });
 
+/** The files of scripts/pack.sh that `create --local` looks for. */
+function packed(parentDir: string): void {
+  writeFiles(parentDir, {
+    "vendor/rn-ferrum/Cargo.toml": "",
+    [`vendor/rn-ferrum-${version}.tgz`]: "",
+  });
+}
+
+test("--local with the files of scripts/pack.sh gives relative paths", (t) => {
+  const parentDir = directory(t);
+  packed(parentDir);
+  mkdirSync(join(parentDir, "modules"));
+
+  const { status, stdout } = ferrum(join(parentDir, "modules"), "create", "my-module", "--local", "../vendor");
+
+  assert.equal(status, 0);
+  assert.match(stdout, /relative paths.*same repository/s);
+  const module = join(parentDir, "modules/my-module");
+  const cargo = readFileSync(join(module, "rust/Cargo.toml"), "utf8");
+  assert.ok(cargo.includes('\nrn-ferrum = { path = "../../../vendor/rn-ferrum" }\n'), cargo);
+  const manifest = JSON.parse(readFileSync(join(module, "package.json"), "utf8"));
+  assert.equal(manifest.devDependencies["rn-ferrum"], `file:../../vendor/rn-ferrum-${version}.tgz`);
+});
+
 const ferrum = (cwd: string, ...args: string[]) =>
   spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
 

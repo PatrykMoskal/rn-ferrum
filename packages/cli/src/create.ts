@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,8 +20,8 @@ export const cliVersion: string = JSON.parse(
 
 /**
  * Writes a new module to `<parentDir>/<name>` and returns that directory.
- * `localRepo` is an rn-ferrum repository to depend on, in place of the
- * packages with the version of this CLI.
+ * `localRepo` is an rn-ferrum repository to depend on, or a directory that its
+ * scripts/pack.sh wrote, in place of the packages with the version of this CLI.
  */
 export function createModule(options: {
   name: string;
@@ -30,13 +31,14 @@ export function createModule(options: {
   const { name, parentDir, localRepo } = options;
   const problem = nameProblem(name, npmDependencies());
   if (problem !== null) throw new Error(`The name "${name}" does not work. ${problem}`);
+  // A real path, because the paths to packed files are relative to it.
+  const moduleDir = join(realpathSync(parentDir), name);
   const values: Record<string, string> = {
     name,
     crate: name.replaceAll("-", "_"),
-    ...dependencies(localRepo),
+    ...dependencies(localRepo, moduleDir),
   };
 
-  const moduleDir = resolve(parentDir, name);
   try {
     // Fails on an existing directory, so no file is overwritten.
     mkdirSync(moduleDir);
@@ -50,7 +52,7 @@ export function createModule(options: {
     rmSync(moduleDir, { recursive: true, force: true });
     throw error;
   }
-  return moduleDir;
+  return resolve(parentDir, name);
 }
 
 /** Copies the template and replaces each `{{key}}` with its value. */
@@ -75,21 +77,42 @@ function npmDependencies(): string[] {
   return Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
 }
 
+/** The crate and the CLI in a directory that scripts/pack.sh wrote. */
+const packedFiles = (directory: string) => ({
+  crate: join(directory, "rn-ferrum"),
+  cli: join(directory, `rn-ferrum-${cliVersion}.tgz`),
+});
+
+export function isPacked(directory: string): boolean {
+  const { crate, cli } = packedFiles(directory);
+  return existsSync(join(crate, "Cargo.toml")) && existsSync(cli);
+}
+
 /** The values for the dependencies on rn-ferrum, for Cargo.toml and package.json. */
-function dependencies(localRepo: string | undefined) {
+function dependencies(localRepo: string | undefined, moduleDir: string) {
   if (localRepo === undefined) {
     // Exact, because the crate and the CLI are released together.
     return { runtimeDependency: `"=${cliVersion}"`, cliDependency: cliVersion };
+  }
+  if (isPacked(localRepo)) {
+    // Relative, so that a repository can contain the module and these files.
+    const { crate, cli } = packedFiles(realpathSync(localRepo));
+    return pathDependencies(relative(join(moduleDir, "rust"), crate), relative(moduleDir, cli));
   }
   const repo = resolve(localRepo);
   const crate = join(repo, "crates", "rn-ferrum");
   const cli = join(repo, "packages", "cli");
   if (!existsSync(join(crate, "Cargo.toml")) || !existsSync(join(cli, "dist", "index.js"))) {
     throw new Error(
-      `${repo} is not an rn-ferrum repository with a built CLI. ` +
-        "Give its root directory, and run `bun install` there first.",
+      `${repo} is not an rn-ferrum repository with a built CLI, or a directory that its ` +
+        `scripts/pack.sh wrote for version ${cliVersion}. ` +
+        "Give the root directory of the repository, and run `bun install` there first.",
     );
   }
+  return pathDependencies(crate, cli);
+}
+
+function pathDependencies(crate: string, cli: string) {
   // JSON.stringify also gives a valid TOML string. package.json has the quotes already.
   return {
     runtimeDependency: `{ path = ${JSON.stringify(crate)} }`,
