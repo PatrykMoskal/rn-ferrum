@@ -27,6 +27,10 @@ const iosFiles = [
   iosFile("ios-arm64_x86_64-simulator/my_module.framework/my_module"),
   iosFile("ios-arm64_x86_64-simulator/my_module.framework/Info.plist"),
 ];
+const privacy = "PrivacyInfo.xcprivacy";
+const slices = ["ios-arm64", "ios-arm64_x86_64-simulator"];
+/** What `record-build` adds to the output of ubrn. */
+const iosManifests = slices.map((slice) => iosFile(`${slice}/my_module.framework/${privacy}`));
 // Also proves that the template follows the advice in the messages.
 const iosTargets = /^ios:\n {2}targets: .*$/m.exec(
   readFileSync(new URL("../template/ubrn.config.yaml", import.meta.url), "utf8"),
@@ -49,6 +53,7 @@ function newModule(t: TestContext): string {
     "my-module/rust/Cargo.toml": cargo("my_module", `${cdylib}helper = { path = "../../helper" }\n`),
     "my-module/rust/src/lib.rs": "/// Adds.\npub fn add() {}\n",
     "my-module/ubrn.config.yaml": "rust:\n  directory: rust\n",
+    [`my-module/${privacy}`]: "reasons",
     "helper/Cargo.toml": cargo("helper"),
     "helper/src/lib.rs": "",
   });
@@ -108,7 +113,7 @@ test("a module that was not built names each missing part", (t) => {
   assert.deepEqual(problems, [
     "src/index.tsx is missing. Run the scripts build:ios and build:android.",
     "src/generated/*.ts is missing. Run the scripts build:ios and build:android.",
-    ...[...iosFiles, "*.podspec"].map(
+    ...[...iosFiles.slice(0, 3), iosManifests[0], ...iosFiles.slice(3), iosManifests[1], "*.podspec"].map(
       (path) => `${path} is missing. Run the script build:ios.`,
     ),
     ...[
@@ -220,6 +225,7 @@ test("a module inside the crate that it uses", (t) => {
     "src/lib.rs": "",
     "bindings/my-module/package.json": '{ "name": "my-module", "version": "0.1.0" }',
     "bindings/my-module/ubrn.config.yaml": "",
+    [`bindings/my-module/${privacy}`]: "",
     "bindings/my-module/rust/Cargo.toml": cargo(
       "my_module",
       `${cdylib}core1 = { path = "../../.." }\n`,
@@ -565,9 +571,50 @@ test("a build for one processor of the simulator names the setting that is missi
     (error: Error) => error.message.endsWith(simulatorHint) && !error.message.includes("delete"),
   );
   assert.deepEqual(checkPackage(module), [
-    ...iosFiles.slice(3).map((path) => `${path} is missing. Run the script build:ios.`),
+    ...[...iosFiles.slice(3), iosManifests[1]].map((path) => `${path} is missing. Run the script build:ios.`),
     simulatorHint,
   ]);
+});
+
+test("the build puts the privacy manifest in each framework", (t) => {
+  const module = builtModule(t);
+  for (const path of iosManifests) assert.equal(readFileSync(join(module, path), "utf8"), "reasons");
+
+  // An edit needs a new build for iOS only.
+  edit(module, privacy, "more reasons");
+  assert.deepEqual(checkPackage(module), [
+    `Changed since the last iOS build: ${privacy}. Run the script build:ios.`,
+  ]);
+  build(module, "ios");
+  assert.deepEqual(checkPackage(module), []);
+  for (const path of iosManifests) assert.equal(readFileSync(join(module, path), "utf8"), "more reasons");
+
+  renameSync(join(module, iosManifests[1]!), join(module, "moved"));
+  assert.deepEqual(checkPackage(module), [
+    `${iosManifests[1]} is missing. Run the script build:ios.`,
+  ]);
+});
+
+test("a module from before the privacy manifest says how to add it", (t) => {
+  const module = newModule(t);
+  renameSync(join(module, privacy), join(module, "moved"));
+  build(module, "android");
+  // Before the build, because that takes minutes.
+  let message = "";
+  assert.throws(
+    () => build(module, "ios"),
+    (error: Error) => {
+      message = error.message;
+      return message.startsWith(`${privacy} is missing.`);
+    },
+  );
+  assert.ok(!existsSync(join(module, iosBinary)));
+  assert.ok(checkPackage(module).includes(message), message);
+
+  const [, command] = /`(cp .*)`/.exec(message)!;
+  execFileSync("sh", ["-c", command!], { cwd: module });
+  build(module, "ios");
+  assert.deepEqual(checkPackage(module), []);
 });
 
 test("a build that writes nothing does not blame the setting for the simulator", (t) => {

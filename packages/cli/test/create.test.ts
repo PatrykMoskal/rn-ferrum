@@ -42,6 +42,17 @@ test("replaces all placeholders", (t) => {
   assert.equal(manifest.devDependencies["rn-ferrum"], version);
 });
 
+test("the privacy manifest declares the file functions of the Rust standard library", (t) => {
+  const module = createModule({ name: "my-module", parentDir: directory(t) });
+  const text = readFileSync(join(module, "PrivacyInfo.xcprivacy"), "utf8");
+  assert.match(text, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
+  assert.match(text, /<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\/>/);
+  assert.match(text, /NSPrivacyAccessedAPICategoryFileTimestamp[^]*<string>C617\.1<\/string>/);
+  if (process.platform === "darwin") {
+    execFileSync("plutil", ["-lint", "PrivacyInfo.xcprivacy"], { cwd: module, stdio: "pipe" });
+  }
+});
+
 test("writes .gitignore", (t) => {
   const module = createModule({ name: "my-module", parentDir: directory(t) });
 

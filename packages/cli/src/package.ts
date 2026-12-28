@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -8,7 +9,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { libraryName, readCrate } from "./cargo.ts";
 import { changedFiles, hashFiles, hashSources, type Hashes } from "./hashes.ts";
 import type { Platform } from "./machine.ts";
@@ -52,9 +54,25 @@ const simulatorHint =
   "For that, ubrn.config.yaml needs these lines:\n" +
   "ios:\n  targets: [aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios]";
 
+// Apple wants this file in each framework that uses some functions of the system,
+// such as `fstat`. The Rust standard library uses `fstat`, so each module does.
+// The author edits the one beside package.json, and `recordBuild` copies it.
+const privacyManifest = "PrivacyInfo.xcprivacy";
+
+function privacyProblem(root: string): string | null {
+  if (existsSync(join(root, privacyManifest))) return null;
+  const template = fileURLToPath(new URL(`../template/${privacyManifest}`, import.meta.url));
+  return (
+    `${privacyManifest} is missing. Apple asks for this file in each iOS framework. In the ` +
+    `directory of the module, run \`cp '${relative(root, realpathSync(template))}' .\`. ` +
+    "Then check that its reasons are true for your code, and run the script build:ios."
+  );
+}
+
 /** If more files are missing, the build has a different problem. */
 const isSettingMissing = (missing: string[]) =>
-  missing.length > 0 && missing.every((path) => path.includes(`/${simulatorSlice}/`));
+  missing.some((path) => !path.endsWith(privacyManifest)) &&
+  missing.every((path) => path.includes(`/${simulatorSlice}/`));
 
 function platformFiles(library: string, platform: Platform): string[] {
   if (platform === "android") {
@@ -66,7 +84,7 @@ function platformFiles(library: string, platform: Platform): string[] {
     ];
   }
   const frameworks = ["ios-arm64", simulatorSlice].flatMap((slice) =>
-    [library, "Info.plist"].map((file) => `${slice}/${library}.framework/${file}`),
+    [library, "Info.plist", privacyManifest].map((file) => `${slice}/${library}.framework/${file}`),
   );
   return [
     ...["Info.plist", ...frameworks].map((file) => `ios/${library}.xcframework/${file}`),
@@ -78,6 +96,24 @@ function platformFiles(library: string, platform: Platform): string[] {
 function codeOutput(library: string, platform: Platform): string[] {
   const binaries = platform === "ios" ? `ios/${library}.xcframework` : "android/src/main/jniLibs";
   return [binaries, bindings];
+}
+
+/** What the build reads. An edit of the privacy manifest does not change the Android library. */
+function sourceHashes(root: string, platform: Platform, mayWriteLock: boolean): Hashes {
+  const hashes = hashSources(root, mayWriteLock);
+  return platform === "ios" ? { ...hashes, ...hashFiles(root, [privacyManifest]) } : hashes;
+}
+
+/** ubrn writes only the library and Info.plist to the framework of each slice. */
+function copyPrivacyManifest(root: string, library: string): void {
+  const xcframework = join(root, "ios", `${library}.xcframework`);
+  if (!existsSync(xcframework)) return;
+  for (const slice of readdirSync(xcframework)) {
+    const framework = join(xcframework, slice, `${library}.framework`);
+    if (existsSync(framework)) {
+      copyFileSync(join(root, privacyManifest), join(framework, privacyManifest));
+    }
+  }
 }
 
 /** Options of ubrn that leave old output in place. */
@@ -93,6 +129,8 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
     );
   }
   const root = realpathSync(moduleDir);
+  const problem = platform === "ios" ? privacyProblem(root) : null;
+  if (problem) throw new Error(problem);
   const crate = readCrate(join(root, "rust"));
   const library = libraryName(crate);
   const readOutput = () => hashFiles(root, codeOutput(library, platform));
@@ -101,7 +139,7 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   let before: Hashes | undefined;
   let failure: unknown;
   try {
-    before = hashSources(root, true);
+    before = sourceHashes(root, platform, true);
   } catch (error) {
     failure = error;
   }
@@ -111,6 +149,7 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   const paths = replacements(root, crate);
   const env = buildEnvironment(root, paths);
   execFileSync(program!, args, { cwd: root, env, stdio: "inherit" });
+  if (platform === "ios") copyPrivacyManifest(root, library);
 
   if (!before) {
     console.warn(
@@ -119,7 +158,7 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
     );
     return;
   }
-  const sources = hashSources(root, true);
+  const sources = sourceHashes(root, platform, true);
   // cargo itself can write Cargo.lock.
   const edited = changedFiles(before, sources).filter((path) => basename(path) !== "Cargo.lock");
   if (edited.length > 0) {
@@ -179,6 +218,8 @@ export function checkPackage(moduleDir: string): string[] {
   const problems = missingFiles(root, sharedFiles).map(
     (path) => `${path} is missing. ${bothScripts}`,
   );
+  const privacy = privacyProblem(root);
+  if (privacy) problems.push(privacy);
   const complete = (["ios", "android"] as const).filter((platform) => {
     const missing = missingFiles(root, platformFiles(library, platform));
     problems.push(...missing.map((path) => `${path} is missing. ${runScript(platform)}`));
@@ -188,7 +229,7 @@ export function checkPackage(moduleDir: string): string[] {
   for (const platform of complete) {
     let sources: Hashes;
     try {
-      sources = hashSources(root, false);
+      sources = sourceHashes(root, platform, false);
     } catch (error) {
       // For example, Cargo.lock is missing or does not fit Cargo.toml.
       return [...problems, `${(error as Error).message}\n${bothScripts}`];

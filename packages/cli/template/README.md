@@ -52,6 +52,7 @@ These changes count:
   Without Git, up to the directory of the module, or up to the Cargo workspace of `rust/` if that is higher.
 - The name and the version in `package.json`.
 - The files that a build writes to `src/generated`, and the native code.
+- `PrivacyInfo.xcprivacy`, for iOS only.
 
 The check does not see these changes.
 Run both builds again after one of them:
@@ -61,6 +62,7 @@ Run both builds again after one of them:
 - An environment variable, such as `RUSTFLAGS`.
 - A Cargo config file or a toolchain setting above that directory, such as `~/.cargo/config.toml`.
 - A file that a Cargo config file includes.
+- If `rust/` is a symbolic link: Cargo config files, toolchain files and the `Cargo.toml` of a workspace above its real directory.
 - A file outside the crates that a build script or `include_bytes!` reads.
 - A crate that you edited in a `cargo vendor` directory outside `rust/`.
 
@@ -96,6 +98,17 @@ It adds nothing if a Cargo config file contains the word `CFLAGS`, `CXXFLAGS` or
 It also leaves out a path with a space, a quote, a backslash or an equals sign.
 Then it prints a warning, and paths of your computer can stay in the C code.
 To replace them, add `-ffile-prefix-map=<directory of the module>=.` to your own flags.
+
+### Privacy manifest for iOS
+
+Apple asks for a reason when code uses some functions of the system, for example a function that reads the size or the date of a file.
+The Rust standard library uses `fstat`, so each module needs the file `PrivacyInfo.xcprivacy` in its iOS framework.
+`ferrum record-build` copies the file beside `package.json` to the framework.
+`ferrum check-package` stops `npm pack` if a framework does not have it.
+
+The file says that the module reads metadata of files of the app (reason `C617.1`), tracks nobody and collects no data.
+Before you publish, check that this is true for your code and for your crates.
+[Write modules](https://github.com/PatrykMoskal/rn-ferrum/tree/master/guide/writing-modules.md#privacy-manifest-for-ios) explains how.
 
 ### Licenses of other projects
 
