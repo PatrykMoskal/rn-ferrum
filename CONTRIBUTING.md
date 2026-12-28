@@ -35,20 +35,37 @@ The new directory needs up to 6 GB.
 Write a test for each change of behavior.
 Each Rust and TypeScript example in a document must also be in a file of `examples/guide`. `bun run check` compares them.
 
+GitHub runs these checks for each pull request and for `master`: see `.github/workflows/ci.yml`.
+It runs `bun run check` on macOS and Linux, and builds the image module for iOS and Android.
+Then it runs `bare-app.sh` with a release build on a simulator and on an emulator.
+The build fails if the generated files or the notices in Git are old.
+The workflow has the versions of Rust and of the NDK. Use the same versions for `bun run notices`.
+
 ## Release
 
 The crate, the tool and the image module always have the same version.
-Publish the crate first, then the tool, and then the image module. A module from `ferrum create` needs the crate and the tool.
+
+1. Set the new version in the crates, the `package.json` files and the documents. Describe it in [CHANGELOG.md](CHANGELOG.md).
+2. Build the image module for iOS and for Android.
+3. Run `bun run notices`, `bun run check`, and `scripts/bare-app.sh` for both platforms. On GitHub, this script does not test a debug build.
+4. Merge the changes into `master`.
+5. Push a tag with the version, such as `v1.0.0-rc.1`, for a commit of `master`.
+
+The tag starts `.github/workflows/release.yml`. It runs all checks again, and makes a GitHub release with the packages.
+
+### Publish to crates.io and npm
+
+The workflow publishes the packages only if the variable `PUBLISH_PACKAGES` of the repository is `true`.
+It publishes the crate first, then the tool, and then the image module. A module from `ferrum create` needs the crate and the tool.
+The crate and the npm packages each wait for an approval in the environment `publish`.
+A version with a hyphen gets the npm tag `next`. All other versions get `latest`, the version that people get if they do not name one.
+
+The workflow has no password or token. crates.io and npm must know it as a trusted publisher, and this needs packages that exist.
+So publish the first version by hand:
 
 1. Change the sentences that say that the packages are not on npm or crates.io. Search all documents for `not on npm`.
-   Also change the commands that install `.tgz` files. Do this first, because the packages contain some of these documents.
-2. Set the new version in the crates, the `package.json` files and the documents. Describe it in [CHANGELOG.md](CHANGELOG.md).
-3. Build the image module for iOS and for Android.
-4. Run `bun run notices`, `bun run check`, and `scripts/bare-app.sh` for both platforms.
-5. Commit the changes.
-6. In `crates/rn-ferrum`, run `cargo publish`.
-7. In `packages/cli`, run `npm publish`.
-8. In `modules/image`, run `npm publish`.
-
-For a pre-release, such as 1.0.0-rc.1, use `npm publish --tag next` in the steps 7 and 8.
-The default tag, `latest`, is for the version that people get if they install the package without a version.
+   Also change the commands that install `.tgz` files. Do this before the release, because the packages contain some of these documents.
+2. In `crates/rn-ferrum`, run `cargo publish`.
+3. Download the two `.tgz` files of the GitHub release. Run `npm publish <file> --tag next` for `rn-ferrum`, and then for `rn-ferrum-image`.
+4. On crates.io and npm, add a trusted publisher to each package: this repository, the workflow `release.yml` and the environment `publish`.
+5. Set the variable `PUBLISH_PACKAGES` to `true`.
