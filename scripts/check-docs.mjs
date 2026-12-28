@@ -5,7 +5,8 @@
 // - Each Rust and TypeScript example is in one file of examples/guide, with the
 //   same lines. `bun run check` compiles or typechecks all of these files, and
 //   the tests run most of them. No example ends in the middle of a block.
-// - Each code block has a known language, so no example misses the check above.
+// - Each code block has a fence and a known language, so no example misses the
+//   check above.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,10 +15,12 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(join(repo, path), "utf8");
 const files = (directory) => readdirSync(join(repo, directory)).map((name) => join(directory, name));
 
-const packages = ["modules/image", "packages/cli", "packages/cli/template"];
+const packages = ["crates/rn-ferrum", "modules/image", "packages/cli", "packages/cli/template"];
 const documents = [
   "README.md",
   "CHANGELOG.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
   ...files("guide"),
   ...packages.map((directory) => join(directory, "README.md")),
 ];
@@ -39,7 +42,8 @@ function parse(document) {
   let block;
   for (const line of document.split("\n")) {
     const [, indent, marks, language] = /^(\s*(?:>\s*)*)(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
-    if (block && marks === block.marks && language.trim() === "") {
+    // The end can be longer than the start.
+    if (block && marks?.startsWith(block.marks) && language.trim() === "") {
       blocks.push(block);
       block = undefined;
     } else if (block) {
@@ -75,6 +79,10 @@ for (const path of documents) {
     else if (anchor && !anchors(target).includes(anchor)) report(`${link} has no such heading`);
   }
 
+  // Markdown reads 4 spaces as a code block. The documents need them for nothing else.
+  for (const [line] of text.matchAll(/^(?: {4}|\t).*\S.*$/gm)) {
+    report(`this is a code block without a fence:\n${line}`);
+  }
   if (open) report(`this code block has no end:\n${open.code}`);
   for (const { language, code } of blocks) {
     if (otherLanguages.includes(language)) continue;
