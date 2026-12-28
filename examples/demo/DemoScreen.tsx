@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { runBenchmark, type BenchmarkResult } from "./benchmark";
 import { resizeFixture, runChecks, type CheckResult } from "./checks";
 
 const CHUNK = 8192;
@@ -17,6 +18,7 @@ function toDataUri(jpeg: ArrayBuffer): string {
 export default function DemoScreen() {
   const [results, setResults] = useState<CheckResult[]>([]);
   const [imageUri, setImageUri] = useState<string>();
+  const [benchmark, setBenchmark] = useState<BenchmarkResult[]>([]);
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState(false);
 
@@ -28,6 +30,19 @@ export default function DemoScreen() {
     try {
       setResults(await runChecks());
       setImageUri(toDataUri((await resizeFixture()).data));
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setRunning(false);
+    }
+  }, []);
+
+  const compare = useCallback(async () => {
+    setRunning(true);
+    setBenchmark([]);
+    setError(undefined);
+    try {
+      setBenchmark(await runBenchmark());
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -56,6 +71,13 @@ export default function DemoScreen() {
       )}
       {error && <Text style={styles.failed}>{error}</Text>}
       <Button title={running ? "Running" : "Run again"} disabled={running} onPress={run} />
+      <Button title="Run benchmark" disabled={running} onPress={compare} />
+      {benchmark.map(({ label, medianMs, longestStallMs }) => (
+        <View key={label} accessible style={styles.row}>
+          <Text style={styles.label}>{label}</Text>
+          <Text>{`median ${medianMs.toFixed(1)} ms, longest stall ${longestStallMs.toFixed(1)} ms`}</Text>
+        </View>
+      ))}
     </ScrollView>
   );
 }
@@ -64,6 +86,7 @@ const styles = StyleSheet.create({
   screen: { padding: 24, paddingTop: 72, gap: 16 },
   title: { fontSize: 24, fontWeight: "bold" },
   row: { gap: 4 },
+  label: { fontWeight: "bold" },
   passed: { color: "#1a7f37", fontWeight: "bold" },
   failed: { color: "#cf222e", fontWeight: "bold" },
   image: { width: "100%", aspectRatio: 4 / 3 },

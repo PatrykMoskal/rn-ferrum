@@ -6,6 +6,9 @@
   "main": "./DemoScreen.tsx",
   "types": "./DemoScreen.tsx",
   "files": ["*.ts", "*.tsx"],
+  "dependencies": {
+    "jpeg-js": "0.4.4"
+  },
   "peerDependencies": {
     "react": "*",
     "react-native": "*",

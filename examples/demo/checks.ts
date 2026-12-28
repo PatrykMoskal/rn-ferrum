@@ -11,7 +11,8 @@ const options = { maxWidth: 800, maxHeight: 800, format: OutputFormat.Jpeg, qual
 
 let fixture: ArrayBuffer | undefined;
 
-function fixtureBytes(): ArrayBuffer {
+/** The photo of 4000x3000 pixels. */
+export function fixtureBytes(): ArrayBuffer {
   fixture ??= Uint8Array.from(atob(FIXTURE_BASE64), (char) => char.charCodeAt(0)).buffer;
   return fixture;
 }
