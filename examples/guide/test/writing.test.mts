@@ -6,15 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import * as native from "my-native";
-import {
-  edits,
-  findErrors,
-  messageFor,
-  searchAgain,
-  sortedWords,
-  visitedWords,
-  volumeOrDefault,
-} from "../app/writing.ts";
+import { edits } from "../app/edits.ts";
+import { manyPrimes, primesBelowOneMillion } from "../app/primes.ts";
+import { searchAgain } from "../app/search-again.ts";
+import { messageFor } from "../app/search-errors.ts";
+import { findErrors } from "../app/search.ts";
+import { describeToml } from "../app/toml.ts";
+import { volumeOrDefault } from "../app/volume.ts";
+import { sortedWords, visitedWords } from "../app/word-list.ts";
 
 const { countWords, SearchError, SearchOptions, WordList } = native;
 
@@ -81,10 +80,13 @@ test("numbers as arguments stop at the limit and lose their fraction", () => {
   assert.equal(native.received(1.9), 1);
 });
 
-test("numbers in a record wrap and lose their fraction", () => {
+test("numbers in a record, an option or a list wrap and lose their fraction", () => {
   const received = (small: number, number: number) => native.receivedInRecord({ small, number });
   assert.deepEqual(received(257, 2 ** 32 + 1), { small: 1, number: 1 });
   assert.deepEqual(received(1.9, -1), { small: 1, number: 2 ** 32 - 1 });
+  // An option is written to a buffer too, and so is a list.
+  assert.deepEqual(native.receivedInOption(2 ** 32 + 1), 1);
+  assert.deepEqual(native.receivedInList([2 ** 32 + 1]), [1]);
 });
 
 test("bytes are an ArrayBuffer and u64 is a bigint", async () => {
@@ -115,4 +117,17 @@ test("an error in a listener rejects the call", async () => {
   await assert.rejects(list.visit({ onWord }), /from the listener/);
   // The library still works.
   assert.deepEqual(list.words(), ["one"]);
+});
+
+test("the examples in the README of a new module", async () => {
+  assert.equal(await primesBelowOneMillion(), 78498);
+  const controller = new AbortController();
+  const primes = manyPrimes(controller.signal);
+  controller.abort();
+  await assert.rejects(primes, { name: "AbortError" });
+});
+
+test("a crate from crates.io, with a typed error", async () => {
+  assert.equal(await describeToml("a = 1\n[b]\nc = 2\n"), "Names: a, b");
+  assert.match(await describeToml("a = 1\nb = = 2\n"), /^Line 2: ./);
 });

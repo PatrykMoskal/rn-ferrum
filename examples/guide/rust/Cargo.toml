@@ -11,5 +11,6 @@ crate-type = ["lib", "cdylib"]
 rn-ferrum = { path = "../../../crates/rn-ferrum" }
 uniffi = "=0.31"
 thiserror = "2"
+toml = "0.9"
 
 [workspace]

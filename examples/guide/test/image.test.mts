@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { OutputFormat, resizeImage } from "rn-ferrum-image";
-import { describeImageError, downloadSmall, makeThumbnail, makeThumbnails } from "../app/image.ts";
+import { downloadSmall } from "../app/download.ts";
+import { describeImageError } from "../app/image-errors.ts";
+import { makeThumbnail } from "../app/thumbnail.ts";
+import { makeThumbnails } from "../app/thumbnails.ts";
 
 /** A PNG with 4 x 2 pixels. */
 const png = Buffer.from(

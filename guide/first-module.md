@@ -1,5 +1,7 @@
 # Your first module
 
+[Terms](how-it-works.md#terms) explains words such as crate and Metro.
+
 In this guide you make a module, add a Rust function, test it in Node, and call it from an app.
 The [first step of the other guide](use-in-your-repo.md#1-make-the-package-files) must be complete: your repository has a directory `vendor`.
 
@@ -23,7 +25,8 @@ You need:
 - Rust 1.88 or later, from rustup
 - on a Mac, five Rust targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`, `aarch64-linux-android` and `x86_64-linux-android`
 - for Android: cargo-ndk in `PATH`, NDK 28 or later, and `ANDROID_HOME` set to the directory of the Android SDK
-- for iOS: Xcode and CocoaPods.
+- for iOS: Xcode and CocoaPods
+- several GB of free disk space for the builds.
 
 The Node tests in step 3 need only Node, Bun and Rust.
 
@@ -61,7 +64,7 @@ npm run test
 
 This runs the Rust tests, makes the TypeScript API for Node, and runs the Node tests.
 You need no phone and no simulator.
-The first run also compiles the code generator, which takes about one minute.
+The first run takes longer, because it also compiles the code generator.
 
 ## 4. Add a function
 
@@ -171,10 +174,19 @@ const styles = StyleSheet.create({
 });
 ```
 
-Build and start the app:
+Build and start the app on iOS:
 
 ```sh
 npx expo run:ios
+```
+
+Expo can ask for a bundle identifier (iOS) or a package name (Android).
+Type a name of your own, such as `com.example.myapp`.
+
+The command does not end, because it also starts Metro.
+To try the other platform, press Ctrl+C first, and then run:
+
+```sh
 npx expo run:android
 ```
 

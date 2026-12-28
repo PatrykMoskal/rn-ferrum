@@ -11,10 +11,12 @@ The image module in this repository is one worked example.
 This is a release candidate, 1.0.0-rc.1.
 The packages are not on npm or crates.io yet.
 [Use rn-ferrum in your repository](guide/use-in-your-repo.md) tells you how to install them from files.
+[Terms](guide/how-it-works.md#terms) explains the words of Rust and React Native that the documents use.
 
 ## Example
 
-You write this Rust code:
+This is a part of [`search.rs`](examples/guide/rust/src/search.rs).
+The types and the function `search` are in the same file.
 
 ```rust
 /// Finds the lines of a text file that contain a text.
@@ -24,9 +26,11 @@ pub async fn search_file(path: String, options: SearchOptions) -> Result<Vec<Mat
 }
 ```
 
-You call it from TypeScript:
+You call it from TypeScript. In this example, your module has the name `my-native`:
 
 ```ts
+import { searchFile, SearchOptions } from "my-native";
+
 export async function findErrors(path: string): Promise<string[]> {
   const options = SearchOptions.create({ text: "error", ignoreCase: true });
   const matches = await searchFile(path, options);
@@ -36,14 +40,14 @@ export async function findErrors(path: string): Promise<string[]> {
 
 `rn_ferrum::run` does the search on a background thread, so the JavaScript thread stays free.
 A Rust error rejects the promise with a typed error.
-[Write modules](guide/writing-modules.md) shows the full example.
+[Write modules](guide/writing-modules.md) explains the full example.
 
 ## When to use it
 
 Use rn-ferrum when:
 
 - you have slow work, and JavaScript blocks the app while it does that work
-- you want to use a Rust crate in an app
+- you want to use a Rust library (a crate) in an app. See [Use a crate that exists](guide/writing-modules.md#use-a-crate-that-exists).
 - you want the same code on iOS and on Android, with tests that need no phone.
 
 Do not use rn-ferrum when:
@@ -81,12 +85,14 @@ flowchart TB
 | `packages/cli` | the command line tool `ferrum` |
 | `modules/image` | `rn-ferrum-image`, which resizes JPEG and PNG images |
 | `examples/expo` | an app that uses the image module |
-| `examples/guide` | the code of the guides, with tests |
+| `examples/guide` | the code of the guides, with tests in Node |
 
 ## Quick start
 
 These steps test this repository on your computer.
 They need Node 22.13 or later, Bun, and Rust 1.88 or later from rustup.
+`bun run check` also needs about 2 GB of free disk space.
+Builds for phones need several GB more.
 
 1. Run `bun install` in the root of the repository. This also builds the tool `ferrum`.
 2. Run `bun run check`. The first run also builds the code generator.

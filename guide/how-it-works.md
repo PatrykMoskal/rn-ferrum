@@ -10,6 +10,21 @@ rn-ferrum connects tools that exist already, and adds the parts that are missing
 | the crate `rn-ferrum` | this repository | runs work on background threads and cancels it |
 | the tool `ferrum` | this repository | creates modules, checks tools, runs builds and checks packages |
 
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| crate | a Rust library or program. A module has one crate, in `rust/`. |
+| trait | a list of methods that a type must have, like an interface in TypeScript |
+| future | the value of an async Rust function, like a promise |
+| panic | a Rust error for a defect in the code. It stops the current work. |
+| `Mutex` | a lock. Only one thread at a time can use the data in it. |
+| UniFFI | the tool that makes Rust functions available in other languages |
+| bindings | the generated TypeScript code that calls the Rust functions |
+| JSI | the C++ interface of React Native for calls between JavaScript and native code |
+| podspec | the file that tells CocoaPods, and so Xcode, how to add a package to an app |
+| Metro | the server that gives the JavaScript code to an app during development |
+
 ## Compared with a manual setup
 
 Without these tools, a React Native module in Rust needs code in more languages:

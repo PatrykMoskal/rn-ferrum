@@ -53,7 +53,8 @@ Numbers:
 
 - The generated code does not check numbers from JavaScript.
   A number that does not fit its Rust type becomes a different number.
-  In a record, a `u32` wraps at 2 to the power of 32, so 4294967297 becomes 1.
+  In a record, an option, a list or a field of an enum, a `u32` wraps at 2 to the power of 32.
+  So 4294967297 becomes 1.
   The code removes fractions, so 1.9 becomes 1.
 
 Images:
@@ -62,6 +63,7 @@ Images:
 - The input is bytes, a path or a `file://` URL. `content://` and `ph://` do not work.
 - `maxWidth` and `maxHeight` can be at most 16384.
 - The decoded pixels of an image can be at most 256 MiB.
+  Some JPEG files with more than one scan have a lower limit, which can be less than 20 megapixels.
   A larger image rejects with `ImageError.TooLarge`.
 - A very large image with transparency can need about 1 GB of memory for a short time.
   Such an image runs alone, but a phone with little memory can stop the app.

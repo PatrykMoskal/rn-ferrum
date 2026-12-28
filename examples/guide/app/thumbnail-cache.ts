@@ -1,6 +1,5 @@
-// The Expo example of guide/image.md. Only its types are checked: it needs an app.
 import { File, Paths } from "expo-file-system";
-import { makeThumbnail } from "./image";
+import { makeThumbnail } from "./thumbnail";
 
 export async function thumbnailInCache(photoUri: string): Promise<string> {
   const thumbnail = new File(Paths.cache, `thumbnail-${Date.now()}.jpg`);

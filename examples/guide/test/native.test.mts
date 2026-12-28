@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 // index.ts prepares the library. Without it, a call from Rust to JavaScript fails.
 import "../.ferrum/node/index.ts";
 import { countPrimes, countWords, PrimeError } from "../.ferrum/node/my_native.ts";
+import { tomlKeys } from "../.ferrum/node/my_native.ts";
 
 test("counts primes", async () => {
   assert.equal(await countPrimes(100), 25);
@@ -65,4 +66,8 @@ test("abort stops the running work", async () => {
 
 test("counts words", () => {
   assert.equal(countWords("one two  three"), 3);
+});
+
+test("reads the names in a TOML text", async () => {
+  assert.deepEqual(await tomlKeys("a = 1\n[b]\nc = 2\n"), ["a", "b"]);
 });

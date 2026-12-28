@@ -4,7 +4,7 @@
 It has two functions.
 [Use rn-ferrum in your repository](use-in-your-repo.md) shows how to install it.
 
-The complete code of the examples is in [`examples/guide/app`](../examples/guide/app/image.ts).
+Each example is a complete file from [`examples/guide/app`](../examples/guide/app).
 
 ## resizeImageFile
 
@@ -12,6 +12,8 @@ This function reads a file and writes a new file.
 Use it for photos, because the image does not go through JavaScript.
 
 ```ts
+import { type ImageSize, OutputFormat, resizeImageFile } from "rn-ferrum-image";
+
 export async function makeThumbnail(photo: string, thumbnail: string): Promise<ImageSize> {
   return resizeImageFile(photo, thumbnail, {
     maxWidth: 400,
@@ -31,9 +33,15 @@ It returns the `width` and `height` of the new image.
 - If the output is a symbolic link, a regular file replaces the link. The file that it points to does not change.
 - After an error, the old output file is still complete.
 
-In an app with Expo, `expo-file-system` gives you a place for the output:
+In an app with Expo, `expo-file-system` gives you a directory for the output.
+Install it with `npx expo install expo-file-system`, and build the native app again.
+
+This example uses the function above from the file `thumbnail.ts`:
 
 ```ts
+import { File, Paths } from "expo-file-system";
+import { makeThumbnail } from "./thumbnail";
+
 export async function thumbnailInCache(photoUri: string): Promise<string> {
   const thumbnail = new File(Paths.cache, `thumbnail-${Date.now()}.jpg`);
   await makeThumbnail(photoUri, thumbnail.uri);
@@ -41,7 +49,7 @@ export async function thumbnailInCache(photoUri: string): Promise<string> {
 }
 ```
 
-`bun run check` checks only the types of this last example.
+`bun run check` checks only the types of this example. The tests run the others in Node.
 
 ## resizeImage
 
@@ -49,6 +57,8 @@ This function gets the bytes of an image and returns the bytes of a new image.
 Use it for data that is already in memory, such as a download.
 
 ```ts
+import { OutputFormat, resizeImage, type ResizedImage } from "rn-ferrum-image";
+
 export async function downloadSmall(url: string): Promise<ResizedImage> {
   const response = await fetch(url);
   const photo = await response.arrayBuffer();
@@ -74,6 +84,12 @@ JavaScript waits while the bytes are copied. See [Bytes or file paths](writing-m
 | `quality` | 1 to 100 | the JPEG quality. A higher number gives a larger file. PNG ignores it. |
 
 You must set all four options.
+Use whole numbers in the ranges above.
+The function rejects a number that is out of its range, with two exceptions:
+
+- It removes a fraction, so 80.5 becomes 80.
+- A number of 2 to the power of 32 or more wraps. So 4294967297 becomes 1, and the function accepts it.
+
 The input format does not have to be the same as the output format.
 
 The new image:
@@ -90,6 +106,8 @@ The new image:
 Both functions accept an `AbortSignal`:
 
 ```ts
+import { OutputFormat, resizeImageFile } from "rn-ferrum-image";
+
 export async function makeThumbnails(photos: string[], signal: AbortSignal): Promise<string[]> {
   const thumbnails: string[] = [];
   // One after the other. A file that is ready stays, also after an abort.
@@ -110,6 +128,8 @@ Then `resizeImageFile` still replaces the output file.
 ## Errors
 
 ```ts
+import { ImageError, ImageError_Tags } from "rn-ferrum-image";
+
 export function describeImageError(error: unknown): string {
   if (error instanceof Error && ImageError.instanceOf(error)) {
     switch (error.tag) {
@@ -150,10 +170,24 @@ export function describeImageError(error: unknown): string {
 - The input is JPEG or PNG. HEIC and WebP do not work. Photos of an iPhone can be HEIC.
 - The decoded pixels can be at most 256 MiB.
   That is about 89 megapixels without transparency, and about 67 megapixels with it.
-- A progressive JPEG has a lower limit: about 28 to 43 megapixels. The exact number depends on how the file stores colors.
+- Some JPEG files have a lower limit, because the decoder must hold data of the whole image.
+  These are progressive files, and other files with more than one scan. Most photos of a camera have one scan.
+  The table below shows the limits.
 - One side of the original can be at most 65535 pixels.
 - The input file can be at most 320 MiB.
 - The decoder is strict. It rejects a JPEG that is not complete, and some files that other programs show.
+
+A JPEG can store its colors with full or reduced detail.
+4:4:4 is full detail, and 4:2:0 is a usual form for photos.
+These limits are calculated from the memory that the decoder needs:
+
+| JPEG file | 4:2:0 | 4:4:4 |
+| --- | --- | --- |
+| one scan | 89 megapixels | 89 megapixels |
+| progressive | 43 megapixels | 28 megapixels |
+| not progressive, more than one scan | 29 megapixels | 17 megapixels |
+
+A file with four colors (CMYK) and more than one scan can have a limit of about 14 megapixels.
 
 ### Memory
 
@@ -163,7 +197,7 @@ Calls start in the sequence of the requests, so one large image delays the calls
 A waiting call keeps its thread, so it can also delay small images.
 
 An image that needs more than the budget runs alone.
-A transparent image of 64 megapixels needs almost 1 GB for a short time.
+A transparent image of 64 megapixels can need almost 1 GB for a short time.
 A phone with little memory can stop the app.
 
 The budget does not include `data` of calls that wait, or results that you keep.

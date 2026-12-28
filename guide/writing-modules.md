@@ -3,9 +3,19 @@
 This guide shows how to write the Rust code of a module and how to call it from TypeScript.
 Make a module first: see [Your first module](first-module.md).
 
-The complete code is in [`examples/guide`](../examples/guide/rust/src/lib.rs).
-`bun run check` tests it in Node.
+The Rust examples are parts of files in [`examples/guide/rust/src`](../examples/guide/rust/src).
+The text names the file.
+To use a complete file, copy it to `rust/src` of your module.
+Then add a line for it at the top of `rust/src/lib.rs`, such as `mod search;`.
 
+The TypeScript examples are complete files, except where the text says so.
+They use a module with the name `my-native`.
+
+`bun run check` compiles this code and calls it from Node.
+[Terms](how-it-works.md#terms) explains words such as crate, trait and panic.
+
+- [A complete example](#a-complete-example)
+- [Use a crate that exists](#use-a-crate-that-exists)
 - [Slow work](#slow-work)
 - [Cancellation](#cancellation)
 - [Errors](#errors)
@@ -19,13 +29,210 @@ The complete code is in [`examples/guide`](../examples/guide/rust/src/lib.rs).
 - [Tests](#tests)
 - [Rules](#rules)
 
+## A complete example
+
+This file, `search.rs`, searches a text file.
+The sections below explain its parts.
+
+```rust
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+
+#[derive(uniffi::Record)]
+pub struct SearchOptions {
+    pub text: String,
+    #[uniffi(default = false)]
+    pub ignore_case: bool,
+    #[uniffi(default = None)]
+    pub max_results: Option<u32>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Match {
+    pub line_number: u32,
+    pub line: String,
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum SearchError {
+    #[error("the search text is empty")]
+    EmptyText,
+    #[error("cannot read {path}: {reason}")]
+    Io { path: String, reason: String },
+    #[error("cancelled")]
+    Cancelled,
+}
+
+/// Finds the lines of a text file that contain a text.
+#[uniffi::export]
+pub async fn search_file(path: String, options: SearchOptions) -> Result<Vec<Match>, SearchError> {
+    rn_ferrum::run(move |cancel| search(&path, &options, &|| cancel.is_cancelled())).await
+}
+
+/// Without UniFFI and without threads, so a Rust test can call it directly.
+fn search(
+    path: &str,
+    options: &SearchOptions,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<Match>, SearchError> {
+    if options.text.is_empty() {
+        return Err(SearchError::EmptyText);
+    }
+    let io_error = |error: std::io::Error| SearchError::Io {
+        path: path.to_owned(),
+        reason: error.to_string(),
+    };
+    let fold = |text: &str| {
+        if options.ignore_case {
+            text.to_lowercase()
+        } else {
+            text.to_owned()
+        }
+    };
+    let wanted = fold(&options.text);
+    let max_results = options.max_results.unwrap_or(u32::MAX) as usize;
+
+    let mut matches = Vec::new();
+    let lines = BufReader::new(File::open(path).map_err(io_error)?).lines();
+    for (index, line) in lines.enumerate() {
+        if is_cancelled() {
+            return Err(SearchError::Cancelled);
+        }
+        if matches.len() == max_results {
+            break;
+        }
+        let line = line.map_err(io_error)?;
+        if fold(&line).contains(&wanted) {
+            matches.push(Match {
+                line_number: index as u32 + 1,
+                line,
+            });
+        }
+    }
+    Ok(matches)
+}
+```
+
+You call it from TypeScript like this:
+
+```ts
+import { searchFile, SearchOptions } from "my-native";
+
+export async function findErrors(path: string): Promise<string[]> {
+  const options = SearchOptions.create({ text: "error", ignoreCase: true });
+  const matches = await searchFile(path, options);
+  return matches.map(({ lineNumber, line }) => `${lineNumber}: ${line}`);
+}
+```
+
+## Use a crate that exists
+
+A crate is a Rust library.
+You do not export a crate directly.
+You write a function that calls it, and you export that function.
+
+This example uses the crate `toml` to read the names in a TOML text.
+
+1. In the directory `rust`, add the crate:
+
+   ```sh
+   cargo add toml@0.9
+   ```
+
+   For a crate in your own repository, give its path: `cargo add --path ../../../crates/my-crate`.
+
+2. Create the file `rust/src/toml_keys.rs`:
+
+```rust
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum TomlError {
+    #[error("line {line}: {reason}")]
+    Invalid { line: u32, reason: String },
+}
+
+/// Returns the names at the top level of a TOML text.
+#[uniffi::export]
+pub async fn toml_keys(text: String) -> Result<Vec<String>, TomlError> {
+    rn_ferrum::run(move |_| keys(&text)).await
+}
+
+fn keys(text: &str) -> Result<Vec<String>, TomlError> {
+    let table: toml::Table = toml::from_str(text).map_err(|error| {
+        let start = error.span().map_or(0, |span| span.start);
+        let breaks = text.bytes().take(start).filter(|&b| b == b'\n').count();
+        TomlError::Invalid {
+            line: breaks as u32 + 1,
+            reason: error.message().to_owned(),
+        }
+    })?;
+    Ok(table.keys().cloned().collect())
+}
+```
+
+3. At the top of `rust/src/lib.rs`, add `mod toml_keys;`.
+4. Call the function from TypeScript:
+
+```ts
+import { TomlError, tomlKeys } from "my-native";
+
+export async function describeToml(text: string): Promise<string> {
+  try {
+    const keys = await tomlKeys(text);
+    return `Names: ${keys.join(", ")}`;
+  } catch (error) {
+    if (TomlError.Invalid.instanceOf(error)) {
+      return `Line ${error.inner.line}: ${error.inner.reason}`;
+    }
+    throw error;
+  }
+}
+```
+
+5. In `test/native.test.mts`, add an import and a test, and run `npm run test`:
+
+```ts
+import { tomlKeys } from "../.ferrum/node/my_native.ts";
+```
+
+```ts
+test("reads the names in a TOML text", async () => {
+  assert.deepEqual(await tomlKeys("a = 1\n[b]\nc = 2\n"), ["a", "b"]);
+});
+```
+
+6. Run `npm run build:ios`, and then `npm run build:android`.
+7. [Install the new build](use-in-your-repo.md#5-install-a-new-build-of-your-module) in the app.
+
+The types of a crate, such as `toml::Table`, do not go to TypeScript.
+Convert them to your own records, enums and errors.
+[Types](#types) lists what you can use.
+
+`ferrum check-package` also checks a crate that you use by path.
+After a change of that crate, run both builds again.
+
+Before you choose a crate, check these things:
+
+- **Systems.** The crate must support iOS and Android.
+  A crate that uses windows, processes or files of a desktop system can compile and then fail.
+- **C code.** A crate with C or C++ code needs a C compiler for each target.
+  Xcode and the Android NDK have one, but some build scripts do not support phones.
+  Look for a build dependency such as `cc` or `cmake`, and run both builds early.
+- **Async runtime.** `rn_ferrum::run` is for blocking code.
+  rn-ferrum does not start a runtime such as Tokio.
+- **License.** The native library contains the crate.
+  Put its license text in `THIRD_PARTY_NOTICES.md` if the license asks for that.
+- **Size.** Each crate can make the library larger.
+  Compare the size of the files in `android/src/main/jniLibs` before and after.
+  Use `default-features = false` if you do not need all features of the crate.
+
 ## Slow work
 
 JavaScript calls Rust on the JavaScript thread.
 While Rust runs there, the app cannot run other JavaScript.
 A plain `async fn` also runs there.
 
-Put slow work in `rn_ferrum::run`:
+Put slow work in `rn_ferrum::run`.
+This is a part of `search.rs`:
 
 ```rust
 /// Finds the lines of a text file that contain a text.
@@ -51,6 +258,8 @@ Do not set `panic = "abort"` in `Cargo.toml`, because then a panic stops the app
 A caller can pass an `AbortSignal` to each async function:
 
 ```ts
+import { type Match, searchFile, SearchOptions } from "my-native";
+
 let running: AbortController | undefined;
 
 /** Stops the search that still runs, and starts a new one. */
@@ -76,10 +285,10 @@ An abort is best effort:
 - Work that is almost complete can still complete, with its effects, such as a new file.
 
 Rust cannot stop a thread from outside.
-So check the token often in long work, and return when it reports `true`:
+So check the token often in long work, and return when it reports `true`.
+The loop in `search.rs` starts with this check:
 
 ```rust
-    for (index, line) in lines.enumerate() {
         if is_cancelled() {
             return Err(SearchError::Cancelled);
         }
@@ -90,7 +299,8 @@ Any value is correct there.
 
 ## Errors
 
-Make an enum with one variant for each error that the caller can handle:
+Make an enum with one variant for each error that the caller can handle.
+This is a part of `search.rs`:
 
 ```rust
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -110,6 +320,8 @@ An async function rejects.
 In TypeScript, use `tag` to find the variant, and `inner` to read its fields:
 
 ```ts
+import { SearchError, SearchError_Tags } from "my-native";
+
 export function messageFor(error: unknown): string {
   if (error instanceof Error && SearchError.instanceOf(error)) {
     switch (error.tag) {
@@ -134,7 +346,8 @@ If a Rust enum has the name `Error`, its name in TypeScript is `Exception`.
 
 ## Records and default values
 
-A record is a struct that Rust and TypeScript copy:
+A record is a struct that Rust and TypeScript copy.
+This is a part of `search.rs`:
 
 ```rust
 #[derive(uniffi::Record)]
@@ -148,9 +361,11 @@ pub struct SearchOptions {
 ```
 
 In TypeScript, a record is a plain object.
-`create` fills in the default values:
+`create` fills in the default values, such as `None` for `maxResults`:
 
 ```ts
+import { searchFile, SearchOptions } from "my-native";
+
 export async function findErrors(path: string): Promise<string[]> {
   const options = SearchOptions.create({ text: "error", ignoreCase: true });
   const matches = await searchFile(path, options);
@@ -162,7 +377,8 @@ Names change from `snake_case` in Rust to `camelCase` in TypeScript.
 
 ## Enums and options
 
-The variants of an enum can contain data:
+The variants of an enum can contain data.
+This is a part of `edits.rs`:
 
 ```rust
 #[derive(uniffi::Enum)]
@@ -177,12 +393,31 @@ pub enum Edit {
     Append { text: String },
     Pad { width: u32, align: Align },
 }
+
+/// Applies one edit to a text.
+#[uniffi::export]
+pub fn apply_edit(text: String, edit: Edit) -> String {
+    match edit {
+        Edit::Clear => String::new(),
+        Edit::Append { text: end } => text + &end,
+        Edit::Pad { width, align } => {
+            // A limit, because JavaScript can send any number.
+            let width = width.min(1_000) as usize;
+            match align {
+                Align::Left => format!("{text:<width$}"),
+                Align::Right => format!("{text:>width$}"),
+            }
+        }
+    }
+}
 ```
 
 If no variant has data, use `Align.Right`.
 If one variant has data, use `new` for each variant, also for one without data:
 
 ```ts
+import { Align, applyEdit, Edit } from "my-native";
+
 export function edits(): string[] {
   return [
     applyEdit("one", new Edit.Append({ text: " two" })),
@@ -192,7 +427,8 @@ export function edits(): string[] {
 }
 ```
 
-`Option` is a value or `undefined`, not `null`:
+`Option` is a value or `undefined`, not `null`.
+This is a part of `edits.rs`:
 
 ```rust
 /// The first word in a text, or `None` if the text has no words.
@@ -235,16 +471,28 @@ It also removes fractions, so 1.9 becomes 1.
 
 A number that is too large or negative becomes a different number.
 Which number depends on the place.
-In a record, it wraps: 257 as a `u8` becomes 1, and -1 as a `u32` becomes 4294967295.
-As a direct argument in Node, -1 becomes 0, and a large number becomes the largest `u32`.
-In an app, different code converts direct arguments, and its result is not defined.
+
+- **In a record, an `Option`, a `Vec` or a field of an enum,** the number wraps.
+  257 as a `u8` becomes 1, and -1 as a `u32` becomes 4294967295.
+  4294967297 as a `u32` becomes 1, so a range check in Rust accepts it.
+- **As a direct argument in Node,** -1 becomes 0, and a large number becomes the largest `u32`.
+- **As a direct argument in an app,** the result is not defined, because different code converts it.
+
 Do not depend on any of these results.
 
 - Use `u32` or a wider type for each number from JavaScript, not `u8` or `u16`.
 - Check the range in Rust.
-- If Rust must find each wrong number, use `f64`. It holds each number of JavaScript:
+- If Rust must find each wrong number, use `f64`. It holds each number of JavaScript.
+
+This is the file `volume.rs`:
 
 ```rust
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum VolumeError {
+    #[error("the volume must be a whole number from 0 to 100")]
+    OutOfRange,
+}
+
 /// `f64` holds each number of JavaScript, so Rust sees what the caller sent.
 #[uniffi::export]
 pub fn checked_volume(volume: f64) -> Result<u32, VolumeError> {
@@ -255,9 +503,22 @@ pub fn checked_volume(volume: f64) -> Result<u32, VolumeError> {
 }
 ```
 
+```ts
+import { checkedVolume } from "my-native";
+
+export function volumeOrDefault(input: number): number {
+  try {
+    return checkedVolume(input);
+  } catch {
+    return 50;
+  }
+}
+```
+
 ## Bytes or file paths
 
-A `Vec<u8>` argument is an `ArrayBuffer` in TypeScript:
+A `Vec<u8>` argument is an `ArrayBuffer` in TypeScript.
+This is the file `sum_bytes.rs`:
 
 ```rust
 /// Adds all bytes. The generated code copies `data` before this function starts.
@@ -292,9 +553,12 @@ Rust does not read URLs, so convert it.
 
 ## Objects
 
-Use an object to keep data in Rust between calls:
+Use an object to keep data in Rust between calls.
+This is the file `word_list.rs`:
 
 ```rust
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 #[derive(uniffi::Object)]
 pub struct WordList {
     words: Mutex<Vec<String>>,
@@ -312,12 +576,56 @@ impl WordList {
     pub fn add(&self, word: String) {
         self.lock().push(word);
     }
+
+    pub fn words(&self) -> Vec<String> {
+        self.lock().clone()
+    }
+
+    /// Calls the listener one time for each word.
+    pub async fn visit(&self, listener: Box<dyn WordListener>) {
+        // A copy. The lock is free again before the first call into JavaScript.
+        let words = self.words();
+        rn_ferrum::run(move |cancel| {
+            for word in words {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                listener.on_word(word);
+            }
+        })
+        .await
+    }
+}
+
+// Not exported.
+impl WordList {
+    fn lock(&self) -> MutexGuard<'_, Vec<String>> {
+        // A panic in another call does not make the list useless.
+        self.words.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+// Clippy wants it for each `new` without arguments. It is not exported.
+impl Default for WordList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[uniffi::export(callback_interface)]
+pub trait WordListener: Send + Sync {
+    fn on_word(&self, word: String);
+}
 ```
 
 Methods receive `&self`, because more than one thread can use the object.
 So data that changes needs a `Mutex` or an atomic type.
 
+This file uses the object, and also the callback of the [next section](#callbacks):
+
 ```ts
+import { WordList, type WordListener } from "my-native";
+
 export function sortedWords(words: string[]): string[] {
   const list = new WordList();
   try {
@@ -328,25 +636,7 @@ export function sortedWords(words: string[]): string[] {
     list.uniffiDestroy();
   }
 }
-```
 
-The garbage collector of JavaScript also frees the Rust object, but you do not know when.
-It does not know how much memory the Rust object uses.
-Call `uniffiDestroy` if the object holds much memory or an open file.
-Do not use the object after that call.
-
-## Callbacks
-
-A trait lets Rust call JavaScript:
-
-```rust
-#[uniffi::export(callback_interface)]
-pub trait WordListener: Send + Sync {
-    fn on_word(&self, word: String);
-}
-```
-
-```ts
 export async function visitedWords(list: WordList): Promise<string[]> {
   const visited: string[] = [];
   const listener: WordListener = {
@@ -359,13 +649,33 @@ export async function visitedWords(list: WordList): Promise<string[]> {
 }
 ```
 
+The garbage collector of JavaScript also frees the Rust object, but you do not know when.
+It does not know how much memory the Rust object uses.
+Call `uniffiDestroy` if the object holds much memory or an open file.
+Do not use the object after that call.
+
+## Callbacks
+
+A trait lets Rust call JavaScript.
+This is a part of `word_list.rs`:
+
+```rust
+#[uniffi::export(callback_interface)]
+pub trait WordListener: Send + Sync {
+    fn on_word(&self, word: String);
+}
+```
+
+In TypeScript, the listener is an object with the method `onWord`.
+`visitedWords` in the file above shows it.
+
 JavaScript always runs on its own thread.
 A call from a background thread blocks that thread until JavaScript returns.
 
 **Hold no lock while you call JavaScript.**
 The listener can call the same object again.
 Then JavaScript waits for the lock, Rust waits for JavaScript, and the app stops.
-Copy the data first:
+Copy the data first, as `visit` in `word_list.rs` does:
 
 ```rust
     /// Calls the listener one time for each word.

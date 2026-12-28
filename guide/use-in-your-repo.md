@@ -1,5 +1,7 @@
 # Use rn-ferrum in your repository
 
+[Terms](how-it-works.md#terms) explains words such as crate and Metro.
+
 The packages are not on npm or crates.io yet.
 This guide installs them from files that you keep in your own repository.
 
@@ -16,7 +18,12 @@ my-repo/
 ## 1. Make the package files
 
 You do this step in the rn-ferrum repository.
-You need a Mac with the tools for iOS and for Android.
+The repository has no public address yet, so you need a copy of it on your disk.
+You also need a Mac with the tools for iOS and for Android, and several GB of free disk space.
+
+Do this step also if you want only your own module.
+`ferrum create` needs the command line tool and the Rust crate from it.
+At this time, the script always packs the image module too, so it needs both builds.
 
 1. Run `bun install` in the root of the rn-ferrum repository.
 2. In `modules/image`, run `bunx ferrum doctor` and do the fixes that it prints.

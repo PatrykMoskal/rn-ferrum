@@ -55,8 +55,7 @@ It checks the tools and prints a fix for each problem.
 
 `No prettier found` during a build is harmless.
 
-The first build of a module also compiles the code generator.
-It takes about one minute more.
+The first build of a module takes longer, because it also compiles the code generator.
 
 ## Pack
 
@@ -75,7 +74,8 @@ For Android, the messages say `Android` and `build:android`.
 
 **`Foreign pointer not set. This is likely a uniffi bug.`**, and the test process stops.
 The test uses a callback, but it did not import `index.ts`.
-Add this line to the test file:
+A module from an older version of `ferrum create` does not have this line, so add it to the test file.
+The line also makes the test compare the checksums of the bindings and the library:
 
 ```ts
 import "../.ferrum/node/index.ts";

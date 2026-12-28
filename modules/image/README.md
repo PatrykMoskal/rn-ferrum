@@ -24,6 +24,8 @@ You do not need Rust.
 ## Use
 
 ```ts
+import { type ImageSize, OutputFormat, resizeImageFile } from "rn-ferrum-image";
+
 export async function makeThumbnail(photo: string, thumbnail: string): Promise<ImageSize> {
   return resizeImageFile(photo, thumbnail, {
     maxWidth: 400,
@@ -33,8 +35,6 @@ export async function makeThumbnail(photo: string, thumbnail: string): Promise<I
   });
 }
 ```
-
-Import `resizeImageFile`, `OutputFormat` and the type `ImageSize` from `rn-ferrum-image`.
 
 | Function | Input | Result |
 | --- | --- | --- |
@@ -60,6 +60,7 @@ After an abort, the `name` of the error is `AbortError`.
 - HEIC and WebP do not work.
 - `content://` and `ph://` URLs do not work.
 - The decoded pixels can be at most 256 MiB: about 89 megapixels, or about 67 megapixels with transparency.
+  A progressive JPEG, or another JPEG with more than one scan, has a lower limit. It can be less than 20 megapixels.
 - A very large transparent image can need almost 1 GB of memory for a short time.
 - An abort at the last moment can come too late.
 - The tests ran on an iOS simulator and an Android emulator, not on a real phone.
