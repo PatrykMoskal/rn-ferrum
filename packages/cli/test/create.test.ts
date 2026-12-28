@@ -182,11 +182,16 @@ test("--local with the files of scripts/pack.sh gives relative paths", (t) => {
 const ferrum = (cwd: string, ...args: string[]) =>
   spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
 
-test("ferrum create without --local names no local directory", (t) => {
+test("ferrum create without --local names the packages that the module needs", (t) => {
   const parentDir = directory(t);
   const { status, stdout } = ferrum(parentDir, "create", "my-module");
   assert.equal(status, 0);
-  assert.equal(stdout, "Created my-module. Read its README.md.\n");
+  assert.equal(
+    stdout,
+    "Created my-module. Read its README.md.\n" +
+      `The module needs rn-ferrum ${version} from npm and crates.io. ` +
+      "If that version is not there, create the module with --local.\n",
+  );
 });
 
 test("ferrum create --local says what to change before sharing", (t) => {

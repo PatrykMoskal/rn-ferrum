@@ -69,8 +69,12 @@ function create(args: string[]): void {
   if (name === undefined || extra.length > 0) throw new Error(usage);
   const moduleDir = createModule({ name, parentDir: process.cwd(), localRepo: values.local });
   console.log(`Created ${relative(process.cwd(), moduleDir)}. Read its README.md.`);
-  if (values.local === undefined) return;
-  if (isPacked(values.local)) {
+  if (values.local === undefined) {
+    console.log(
+      `The module needs rn-ferrum ${cliVersion} from npm and crates.io. ` +
+        "If that version is not there, create the module with --local.",
+    );
+  } else if (isPacked(values.local)) {
     console.log(
       `\nThe module refers to ${values.local} with relative paths. ` +
         "Keep both in the same repository, and commit both.",
