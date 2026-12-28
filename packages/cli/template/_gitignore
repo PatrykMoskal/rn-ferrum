@@ -1,0 +1,9 @@
+node_modules/
+target/
+.ferrum/
+*.xcframework
+jniLibs/
+android/build/
+android/.cxx/
+android/.gradle/
+*.tgz

@@ -1,0 +1,26 @@
+{
+  "name": "ferrum-expo",
+  "version": "1.0.0",
+  "main": "index.ts",
+  "dependencies": {
+    "@ubjs/core": "0.31.0-8",
+    "@ubjs/react-native": "0.31.0-8",
+    "expo": "~58.1.5",
+    "expo-status-bar": "~58.0.6",
+    "ferrum-demo": "workspace:*",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "rn-ferrum-image": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit"
+  },
+  "private": true
+}

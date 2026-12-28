@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "paths": {
+      "my-native": ["./.ferrum/node/index.ts"],
+      "rn-ferrum-image": ["../../modules/image/.ferrum/node/ferrum_image.ts"]
+    }
+  },
+  "include": ["app", "test"]
+}

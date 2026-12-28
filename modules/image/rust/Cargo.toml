@@ -1,0 +1,38 @@
+[package]
+name = "ferrum_image"
+version = "1.0.0-rc.1"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+rn-ferrum = { path = "../../../crates/rn-ferrum" }
+uniffi = "=0.31"
+thiserror = "2"
+percent-encoding = "2.3"
+tempfile = "3"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# Without its `rayon` feature: see src/memory.rs.
+fast_image_resize = { version = "6.2.0", features = ["image"] }
+# The JPEG library of `image`, used directly for its strict mode.
+zune-jpeg = "0.5.19"
+# The PNG library of `image`, used directly to skip text and to limit metadata.
+png = "0.18.1"
+libc = "0.2"
+
+[dev-dependencies]
+futures-executor = "0.3"
+
+# Makes the native library smaller, at the same speed.
+#
+# - Do not set `strip = "symbols"`: UniFFI reads the symbols of the Android
+#   library to write the TypeScript code. The script build:ios sets it for iOS,
+#   and Gradle does it when it builds an Android app.
+# - Do not set `panic = "abort"`: rn-ferrum catches panics.
+# - `lto` has no effect on a crate that is a `lib` and a `cdylib`.
+[profile.release]
+codegen-units = 1
