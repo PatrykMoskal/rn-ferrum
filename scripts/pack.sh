@@ -20,6 +20,11 @@ if [ -e "$1" ]; then
   echo "$1 exists. Give a new directory." >&2
   exit 1
 fi
+parent=$(dirname "$1")
+if [ ! -d "$parent" ]; then
+  echo "$parent is not a directory. Create it first." >&2
+  exit 1
+fi
 
 # A failure leaves only a temporary directory behind.
 out=$(mktemp -d)/files

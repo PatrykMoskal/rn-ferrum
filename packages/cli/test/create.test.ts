@@ -284,6 +284,14 @@ test("scripts/pack.sh leaves no directory after a failure", (t) => {
   pack();
   assert.ok(existsSync(join(root, "out/image-1.0.0.tgz")));
   assert.ok(existsSync(join(root, "out/rn-ferrum/src/lib.rs")));
+  // Fails before it packs: npm prints nothing.
+  const noParent = join(root, "missing/out");
+  const { status, stdout, stderr } = spawnSync(join(root, "scripts/pack.sh"), [noParent], {
+    encoding: "utf8",
+  });
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.match(stderr, /missing is not a directory/);
   // A second run must not change the files.
   assert.throws(pack);
   assert.ok(!existsSync(join(root, "out/files")));

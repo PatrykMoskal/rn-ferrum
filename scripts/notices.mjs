@@ -183,7 +183,7 @@ function ndk() {
     versions.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
     if (versions.length > 0) return join(sdk, "ndk", versions.at(-1));
   }
-  throw new Error("No Android NDK. Set ANDROID_HOME to the directory of the Android SDK.");
+  throw new Error("No Android NDK. Set ANDROID_HOME or ANDROID_SDK_ROOT to the directory of the SDK.");
 }
 
 /** The code that the linker takes from the NDK, with the license texts of the NDK. */
