@@ -3,6 +3,8 @@ name = "rn-ferrum"
 version = "1.0.0-rc.1"
 edition = "2021"
 rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/PatrykMoskal/rn-ferrum"
 
 [dependencies]
 futures-channel = "0.3"
