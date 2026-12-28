@@ -90,7 +90,8 @@ fn temporary_file(path: &Path) -> io::Result<NamedTempFile> {
         _ => Path::new("."),
     };
     let mut suffix = OsString::new();
-    if let Some(extension) = path.extension() {
+    // A longer one is not of an image, and could make the name too long.
+    if let Some(extension) = path.extension().filter(|extension| extension.len() <= 16) {
         suffix.push(".");
         suffix.push(extension);
     }
@@ -114,5 +115,14 @@ mod tests {
             let file = temporary_file(&target).unwrap();
             assert_eq!(file.path().extension(), target.extension(), "{name}");
         }
+    }
+
+    /// The name of the temporary file must not be longer than a name can be.
+    #[test]
+    fn writes_a_file_with_the_longest_extension() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join(format!("a.{}", "x".repeat(253)));
+        write_atomic(&target, b"data").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"data");
     }
 }
