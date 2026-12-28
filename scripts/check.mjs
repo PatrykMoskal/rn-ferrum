@@ -45,7 +45,7 @@ function run(group, [directory, command]) {
     child.stderr.on("data", (data) => (output += data));
     child.on("close", (code) => {
       const ok = code === 0;
-      console.log(`${ok ? "ok  " : "FAIL"}  ${group}: ${command} (${seconds(start)})`);
+      console.log(`${ok ? "ok  " : "FAIL"}  ${group}: ${command}, in ${directory} (${seconds(start)})`);
       if (!ok) console.log(output);
       resolve(ok);
     });

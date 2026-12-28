@@ -15,12 +15,14 @@ if [ $# -ne 1 ]; then
 fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
+# First, so that a missing or old build leaves no directory behind.
+(cd "$repo/modules/image" && npm run --silent prepack)
+
 # Fails if the directory exists, so that it never mixes two versions.
 mkdir "$1"
 out=$(cd "$1" && pwd)
 
-# npm prints the names of the files that it writes. `prepack` of the image
-# module stops here if a build is missing or old.
+# npm prints the names of the files that it writes.
 (cd "$repo/packages/cli" && npm pack --silent --pack-destination "$out")
 (cd "$repo/modules/image" && npm pack --silent --pack-destination "$out")
 
