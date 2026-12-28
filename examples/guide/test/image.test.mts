@@ -59,7 +59,7 @@ test("describes the errors that a caller can cause", async () => {
 
   assert.equal(
     await resize(png, { maxWidth: 0 }),
-    "Wrong options: max_width and max_height must be from 1 to 16384",
+    "Wrong options: maxWidth and maxHeight must be from 1 to 16384",
   );
   assert.equal(await resize(png, { quality: 0 }), "Wrong options: quality must be from 1 to 100");
   assert.equal(await resize(new Uint8Array(8)), "The image is not a JPEG or a PNG.");

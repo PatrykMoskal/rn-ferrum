@@ -44,8 +44,9 @@ pub fn resize(
 
 pub fn check_options(options: &ResizeOptions) -> Result<(), ImageError> {
     let sides = 1..=MAX_SIDE;
+    // The names of the options in JavaScript.
     let reason = if !sides.contains(&options.max_width) || !sides.contains(&options.max_height) {
-        "max_width and max_height must be from 1 to 16384"
+        "maxWidth and maxHeight must be from 1 to 16384"
     } else if !(1..=100).contains(&options.quality) {
         "quality must be from 1 to 100"
     } else {
