@@ -699,8 +699,8 @@ Call it for each part of the work that the user can see.
 
 If the listener throws, Rust panics, and the promise of `visit` rejects.
 
-The tests of callbacks and objects ran in Node.
-Nobody has tested them in an app yet.
+The tests of callbacks and objects run in Node.
+We also ran them in apps with and without Expo, on an iOS simulator and an Android emulator, but not on a phone.
 
 ## Tests
 

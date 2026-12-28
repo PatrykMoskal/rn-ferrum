@@ -12,7 +12,7 @@
 #   FERRUM_CONFIGURATIONS  "debug release" if not set. Only debug uses Metro.
 #   FERRUM_TIMEOUT         seconds to wait for the result of the app, 240 if not set
 #
-# The directory keeps the logs, the screenshots and the app, about 3 GB.
+# The directory keeps the logs, the screenshots and the app, up to 6 GB.
 #
 # The script stops all processes that it starts, but not the server of adb: that
 # stays if it did not run before. On an Android phone, a debug app does not find
