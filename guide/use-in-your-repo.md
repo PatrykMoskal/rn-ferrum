@@ -121,7 +121,11 @@ npx --package ../vendor/rn-ferrum-1.0.0-rc.1.tgz ferrum create my-native --local
 `--local` writes relative paths to `vendor` in the `package.json` and the `Cargo.toml` of the module.
 So the module and `vendor` must stay in the same repository.
 
-[Your first module](first-module.md) continues from here, up to a function that the app calls.
+Then continue in [Your first module](first-module.md), up to a function that the app calls:
+
+1. Do its step 1, which checks your computer.
+2. Do not run `ferrum create` again in its step 2. Run only the last two commands: `cd my-native` and `npm install`.
+3. Continue with its step 3.
 
 ## 4. Decide what to commit
 

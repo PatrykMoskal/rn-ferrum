@@ -1,11 +1,13 @@
-//! The Rust code of the guides. `bun run check` compiles and tests it, and
-//! checks that each Rust example in the guides is in one of these files.
+//! The Rust code of my-native.
 
+mod toml_keys;
+
+// The Rust code of the guides. `bun run check` compiles and tests it, and
+// checks that each Rust example in the guides is in one of these files.
 mod edits;
 mod received;
 mod search;
 mod sum_bytes;
-mod toml_keys;
 mod volume;
 mod word_list;
 

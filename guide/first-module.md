@@ -32,6 +32,8 @@ The Node tests in step 3 need only Node, Bun and Rust.
 
 ## 2. Create the module
 
+If you created `my-native` with the other guide, go to `modules/my-native`, run `npm install`, and continue with step 3.
+
 ```sh
 mkdir -p modules
 cd modules

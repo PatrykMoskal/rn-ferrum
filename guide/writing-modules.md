@@ -6,7 +6,8 @@ Make a module first: see [Your first module](first-module.md).
 The Rust examples are parts of files in [`examples/guide/rust/src`](../examples/guide/rust/src).
 The text names the file.
 To use a complete file, copy it to `rust/src` of your module.
-Then add a line for it at the top of `rust/src/lib.rs`, such as `mod search;`.
+Then add a line for it in `rust/src/lib.rs`, such as `mod search;`.
+Put it below the first line, which starts with `//!`. Above that line, it does not compile.
 
 The TypeScript examples are complete files, except where the text says so.
 They use a module with the name `my-native`.
@@ -125,6 +126,18 @@ export async function findErrors(path: string): Promise<string[]> {
 }
 ```
 
+`searchFile` needs a path, and it rejects a `file://` URL, such as the `uri` of a file from Expo, with the error `Io`.
+This function makes a path from the URL, so call `findErrors(toPath(file.uri))`:
+
+```ts
+export function toPath(pathOrUrl: string): string {
+  const scheme = "file://";
+  if (!pathOrUrl.startsWith(scheme)) return pathOrUrl;
+  // A URL contains a space as %20.
+  return decodeURIComponent(pathOrUrl.slice(scheme.length));
+}
+```
+
 ## Use a crate that exists
 
 A crate is a Rust library.
@@ -169,7 +182,15 @@ fn keys(text: &str) -> Result<Vec<String>, TomlError> {
 }
 ```
 
-3. At the top of `rust/src/lib.rs`, add `mod toml_keys;`.
+3. In `rust/src/lib.rs`, add `mod toml_keys;` below the first line, which starts with `//!`.
+   The file then starts like this:
+
+```rust
+//! The Rust code of my-native.
+
+mod toml_keys;
+```
+
 4. Call the function from TypeScript:
 
 ```ts
@@ -548,8 +569,9 @@ Bytes that Rust returns need a copy too, which the table does not include.
 - Pass encoded data, such as a JPEG, and not decoded pixels.
 
 A path that comes from JavaScript can be a `file://` URL.
-Rust does not read URLs, so convert it.
-`to_path` in [`modules/image`](../modules/image/rust/src/) is an example.
+The file functions of Rust do not read URLs, so convert it.
+`toPath` in [A complete example](#a-complete-example) does this in TypeScript.
+`to_path` in [`modules/image`](../modules/image/rust/src/) does it in Rust.
 
 ## Objects
 

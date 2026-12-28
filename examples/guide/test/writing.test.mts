@@ -5,8 +5,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import * as native from "my-native";
 import { edits } from "../app/edits.ts";
+import { toPath } from "../app/file-path.ts";
 import { manyPrimes, primesBelowOneMillion } from "../app/primes.ts";
 import { searchAgain } from "../app/search-again.ts";
 import { messageFor } from "../app/search-errors.ts";
@@ -37,6 +39,16 @@ test("a record has default values", async () => {
   assert.deepEqual(await findErrors(log), ["2: ERROR one", "4: error two"]);
   const options = SearchOptions.create({ text: "error", ignoreCase: true, maxResults: 1 });
   assert.equal((await native.searchFile(log, options)).length, 1);
+});
+
+test("a file:// URL works only after toPath", async () => {
+  const path = join(directory, "100% größer.log");
+  writeFileSync(path, "error\n");
+  const url = pathToFileURL(path).href;
+  assert.ok(SearchError.Io.instanceOf(await rejection(findErrors(url))));
+  assert.deepEqual(await findErrors(toPath(url)), ["1: error"]);
+  // A path stays the same, also with a percent sign.
+  assert.deepEqual(await findErrors(toPath(path)), ["1: error"]);
 });
 
 test("a new search stops the old one", async () => {
