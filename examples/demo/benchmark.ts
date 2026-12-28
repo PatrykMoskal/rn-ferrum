@@ -19,7 +19,7 @@ export const BENCHMARK_NOTE =
   "The two resize methods use different filters. JavaScript runs one time, without a warm-up.";
 
 /**
- * Resizes the photo of 12 megapixels with Rust and with JavaScript. The
+ * Resizes a gradient of 4000x3000 pixels with Rust and with JavaScript. The
  * JavaScript blocks the app until it ends.
  *
  * The row that only waits has the same number of runs and about the same time

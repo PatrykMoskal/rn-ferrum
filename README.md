@@ -60,18 +60,20 @@ Do not use rn-ferrum when:
 
 ## Benchmark
 
-The task: make a JPEG of 800 × 600 from a photo of 12 megapixels.
+The task: make a JPEG of 800 × 600 from a test image, a color gradient of 4000 × 3000 pixels in a JPEG of 341 KB.
 The longest stall is the longest time, in all runs, in which no JavaScript timer ran.
 
 | Method | iOS: time | iOS: longest stall | Android: time | Android: longest stall |
 | --- | --- | --- | --- | --- |
-| Rust (`rn-ferrum-image`), median of 10 runs | 44 ms | 18 ms | 40 ms | 22 ms |
-| No work, only a wait, median of 10 runs | 50 ms | 18 ms | 50 ms | 23 ms |
-| JavaScript (jpeg-js), 1 run | 5774 ms | 5774 ms | 4030 ms | 4030 ms |
+| Rust (`rn-ferrum-image`), median of 10 runs | 44 ms | 18 ms | 38 ms | 17 ms |
+| No work, only a wait, median of 10 runs | 50 ms | 18 ms | 49 ms | 19 ms |
+| JavaScript (jpeg-js), 1 run | 5774 ms | 5774 ms | 4008 ms | 4008 ms |
 
 Read these notes before you use the figures:
 
-- The app was a release build. It ran on a simulator and an emulator, which use the processor of the Mac (M4 Pro). These are not figures of a phone.
+- The app was a release build. It ran on a simulator and an emulator, which use the processor of the Mac, an M4 Pro. These are not figures of a phone.
+- We measured three times on each platform. The table shows the first measurement. The medians of Rust were 43.6, 30.3 and 43.6 ms on iOS, and 38.0, 40.0 and 39.5 ms on Android. JavaScript took 5738 to 5935 ms on iOS, and 3959 to 4008 ms on Android.
+- A real photo has more detail and can take longer. On the same Mac, in Rust and not in an app, the gradient took 25 ms, and the same gradient with noise (2.6 MB) took 44 ms. These are medians of 10 runs.
 - Timers run at most one time per frame, about every 17 ms at 60 Hz. So compare the longest stall with the row that only waits.
 - The JavaScript library is jpeg-js, in Hermes, the JavaScript engine of React Native. It ran one time, without a warm-up.
 - The two methods use different filters, so the images are not equal.

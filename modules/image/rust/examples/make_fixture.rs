@@ -1,6 +1,6 @@
-//! Writes the test photo of the demo app: `cargo run --release --example make_fixture`.
+//! Writes the test image of the demo app: `cargo run --release --example make_fixture`.
 //!
-//! The photo is base64 text in a TypeScript file, so the app needs no asset
+//! The image is base64 text in a TypeScript file, so the app needs no asset
 //! loader to read its bytes.
 
 use image::codecs::jpeg::JpegEncoder;

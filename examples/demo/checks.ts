@@ -11,7 +11,7 @@ const options = { maxWidth: 800, maxHeight: 800, format: OutputFormat.Jpeg, qual
 
 let fixture: ArrayBuffer | undefined;
 
-/** The photo of 4000x3000 pixels. */
+/** A JPEG gradient of 4000x3000 pixels, 341 KB. A photo has more detail. */
 export function fixtureBytes(): ArrayBuffer {
   fixture ??= Uint8Array.from(atob(FIXTURE_BASE64), (char) => char.charCodeAt(0)).buffer;
   return fixture;
