@@ -27,6 +27,7 @@ They use a module with the name `my-native`.
 - [Bytes or file paths](#bytes-or-file-paths)
 - [Objects](#objects)
 - [Callbacks](#callbacks)
+- [Privacy manifest for iOS](#privacy-manifest-for-ios)
 - [Tests](#tests)
 - [Rules](#rules)
 
@@ -725,6 +726,37 @@ If the listener throws, Rust panics, and the promise of `visit` rejects.
 The tests of callbacks and objects run in Node.
 We also ran them in apps with and without Expo, on an iOS simulator and an Android emulator, but not on a phone.
 
+## Privacy manifest for iOS
+
+Apple has a list of functions that can identify a device, the [required reason APIs](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api).
+Each framework that uses one must contain a file with the reason, `PrivacyInfo.xcprivacy`.
+The file of the app does not count for the framework.
+
+The Rust standard library uses `fstat`, which is on the list, so each module needs the file.
+`ferrum create` writes it beside `package.json`, and `npm run build:ios` copies it to the framework.
+It contains the reason `C617.1`: the code reads metadata of files in the directories of the app.
+That is our reading of the text of Apple. Apple did not confirm it.
+
+Before you publish, check these things:
+
+1. Look for functions of the list in your library. Use the name of your module in the path:
+
+   ```sh
+   nm -arch all -u ios/my_native.xcframework/*/my_native.framework/my_native | grep -E 'stat|getattrlist|mach_absolute_time|NSUserDefaults|UITextInputMode'
+   ```
+
+2. Compare the result with the list of Apple, and add each category that is missing.
+
+   | Function | Category | Example of a reason |
+   | --- | --- | --- |
+   | `stat`, `fstat`, `lstat`, `getattrlist` | `NSPrivacyAccessedAPICategoryFileTimestamp` | `C617.1` for files of the app, `3B52.1` for files that the user chose |
+   | `mach_absolute_time` | `NSPrivacyAccessedAPICategorySystemBootTime` | `35F9.1` to measure time in the app |
+   | `statfs`, `statvfs` | `NSPrivacyAccessedAPICategoryDiskSpace` | `E174.1` to check the free space before a write |
+
+3. Use only a reason that is true for your code. Apple describes [each reason](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons).
+4. If your code sends data of the user to a server, add the type of the data to `NSPrivacyCollectedDataTypes`.
+5. Run `plutil -lint PrivacyInfo.xcprivacy`, and then `npm run build:ios`.
+
 ## Tests
 
 Use two types of tests:
@@ -757,4 +789,5 @@ Without it, the first callback stops the test process.
 7. Limit the memory that one call can use. An app that uses too much memory stops.
 8. Run both builds after each change of the Rust code, also after a change of a comment.
    The documentation comment of an exported function is part of its checksum.
-9. Do not use `env!` or a build script to put a path of your computer in the library.
+9. For iOS, check that `PrivacyInfo.xcprivacy` is true for your code.
+10. Do not use `env!` or a build script to put a path of your computer in the library.

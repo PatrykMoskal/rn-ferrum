@@ -48,6 +48,7 @@ It checks the tools and prints a fix for each problem.
 | `… changed during the build. Run the build again.` | You saved a file, or the other build ran at the same time. | Run one build after the other. Do not edit the module during a build. |
 | `The build command did not write …. ferrum did not record the build.` | A file is missing or old after the build. | Read the end of the message. It says what to change. |
 | `The library for the simulator must be for both processors.` | `ubrn.config.yaml` has no `ios.targets`, or not all three. | Add the lines that the message shows. |
+| `PrivacyInfo.xcprivacy is missing.` | An older version of `ferrum create` made the module. | Run the `cp` command in the message, check the reasons in the file, and build for iOS again. See [Privacy manifest for iOS](writing-modules.md#privacy-manifest-for-ios). |
 | `--no-cargo skips a part of the build, so ferrum cannot record the build.` | The build script has an option of ubrn that skips a part. | Remove the option. |
 | `The build is ready, but ferrum did not record the build, because cargo could not list the dependencies:` | Usually, the computer has no network. The library works, but `npm pack` does not accept it. | Before you publish, build again with a network. |
 | `… can set flags for the C compiler, so ferrum does not add its own.` | A Cargo config file contains `CFLAGS`, `CXXFLAGS` or `include`. This is only a warning. | If the module has no C code, do nothing. If it has, add `-ffile-prefix-map=<directory of the module>=.` to your flags. |
@@ -114,6 +115,15 @@ The TypeScript API and the native library are not from the same Rust code.
 The app keeps the old package if you run only `npm install`.
 [Install the new file by its path](use-in-your-repo.md#5-install-a-new-build-of-your-module), and build the native app again.
 
+**App Store Connect writes `ITMS-91053: Missing API declaration`, or names `NSPrivacyAccessedAPICategoryFileTimestamp`.**
+
+A framework in the app has no privacy manifest, or a reason is missing in it.
+The message names the framework.
+
+- **A module of your own:** correct its `PrivacyInfo.xcprivacy`, and build it again. See [Privacy manifest for iOS](writing-modules.md#privacy-manifest-for-ios).
+- **`ferrum_image`:** it has a manifest. Check that the app has the newest version, and report the message to us.
+- **`UniffiRuntimeJsi`:** this framework is in `@ubjs/react-native` 0.31.0-8. It uses `fstat` and has no manifest. We cannot change that package. Report it to [its project](https://github.com/jhugman/uniffi-bindgen-react-native).
+
 **The app does not react while Rust works.**
 The work runs on the JavaScript thread.
 Put it in [`rn_ferrum::run`](writing-modules.md#slow-work).
@@ -136,6 +146,9 @@ Use `error.tag` and `error.inner`. See [Errors](writing-modules.md#errors).
 | `maxWidth and maxHeight must be from 1 to 16384` | An option is 0 or too large. | Correct the option. |
 | `quality must be from 1 to 100` | An option is out of its range. PNG needs a correct value too. | Correct the option. |
 | `ph:// is not supported, only paths and file:// URLs work` | The input is a URL of the photo library. The text can also name `content://`. | Copy the image to a file first. |
+| `in a file:// URL, write ? as %3F and # as %23, or pass a plain path: …` | The URL is not encoded. Without this error, the name would end at `?` or `#`. | Pass the path without `file://`, or encode the URL. |
+| `a file URL starts with file:///, or pass a plain path: …` | The URL has only one slash, such as `file:/photo.jpg`. | Correct the URL, or pass the path. |
+| `not a local file URL: …` | The URL names a computer, or has only two slashes. | Use `file:///` and an absolute path. |
 | `the input is a directory` | The path does not name a file. | Correct the path. |
 | `the input is not a regular file` | The path names a device or a pipe. | Copy the data to a file. |
 | `the input file changed during the call` | Other code wrote the file at the same time. | Wait until the file is complete. |

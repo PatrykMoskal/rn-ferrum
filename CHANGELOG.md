@@ -32,6 +32,9 @@ The command line tool `ferrum`:
 - `record-build` runs a build and records what it used. It also keeps the paths of your computer out of the native library.
 - `check-package` stops `npm pack` when a build is missing or old, or when a file contains a path of your computer.
 
+For iOS, a module needs the file `PrivacyInfo.xcprivacy` beside its `package.json`. `create` writes it.
+A module from an older version does not have it. Then `record-build` and `check-package` print how to add it.
+
 For iOS, a module needs three Rust targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`.
 They are in `ubrn.config.yaml`, under `ios.targets`.
 A release build of an app for the simulator needs both simulator targets.
@@ -41,6 +44,8 @@ The module `rn-ferrum-image`:
 - `resizeImage` and `resizeImageFile` make JPEG and PNG images smaller.
 - They apply the EXIF orientation and keep the color profile.
 - All calls share one memory budget.
+- A `file://` URL with a raw `?` or `#` rejects. Encode the URL, or pass a plain path.
+- The iOS framework contains a privacy manifest.
 
 ### Known limits
 
@@ -54,6 +59,10 @@ Platforms:
 - `ferrum check-package` needs a build for iOS and a build for Android.
   So `npm pack` and `npm publish` stop for an author who has only Linux, and for a module that is only for Android.
   `npm pack --ignore-scripts` leaves the check out.
+- Nobody has uploaded an app with these modules to the App Store.
+  `rn-ferrum-image` and new modules have a privacy manifest for iOS, but Apple did not check its reasons.
+- The framework `UniffiRuntimeJsi` of `@ubjs/react-native` 0.31.0-8 uses `fstat` and has no privacy manifest.
+  Apple can refuse an app for this reason. rn-ferrum cannot change that package.
 - iOS crash reports do not show the names of private Rust functions, because the build removes them.
 
 Numbers:
