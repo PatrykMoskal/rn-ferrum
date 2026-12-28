@@ -34,7 +34,8 @@ export type Replacement = [directory: string, text: string];
 export function replacements(root: string, crate: Crate): Replacement[] {
   const { CARGO_HOME, RUSTUP_HOME } = process.env;
   const directories: [string | undefined, string][] = [
-    // These two can be outside the project and the home directory.
+    // These can be outside the project and the home directory.
+    [crate.buildDir, "build"],
     [crate.targetDir, "target"],
     ...dependencies(crate).map((path): Replacement => [path, basename(path)]),
     [homedir(), "~"],
@@ -141,8 +142,10 @@ function cFlags(root: string, paths: Replacement[]): NodeJS.ProcessEnv {
 }
 
 /**
- * The first file that can give cargo flags for the C compiler. This only looks
- * for the names, because it does not parse TOML. So a comment counts too.
+ * The first file that can give cargo flags for the C compiler. This does not
+ * parse TOML. So the words count in any place, also in a comment, and so does
+ * each escape such as \u0043, which can hide a word. A warning without a reason
+ * is better than a lost flag.
  */
 function cFlagsConfig(root: string): string | undefined {
   const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
@@ -152,7 +155,7 @@ function cFlagsConfig(root: string): string | undefined {
     existsSync(path) && text.test(readFileSync(path, "utf8"));
   const ubrnConfig = join(root, "ubrn.config.yaml");
   return (
-    configs.find((path) => contains(path, /C(XX)?FLAGS|^\s*["']?include\b/m)) ??
+    configs.find((path) => contains(path, /C(XX)?FLAGS|include|\\[uUx]/)) ??
     // `cargoExtras` can contain an option `--config` for cargo.
     (contains(ubrnConfig, /--config\b/) ? ubrnConfig : undefined)
   );

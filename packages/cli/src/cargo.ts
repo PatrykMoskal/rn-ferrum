@@ -12,6 +12,8 @@ interface CargoPackage {
 
 interface Metadata {
   target_directory: string;
+  /** Missing in older versions of cargo. */
+  build_directory?: string;
   workspace_root: string;
   packages: CargoPackage[];
   /** null with `--no-deps`. */
@@ -22,6 +24,8 @@ export interface Crate {
   package: CargoPackage;
   workspaceDir: string;
   targetDir: string;
+  /** For the files that only cargo reads. In most cases the same as `targetDir`. */
+  buildDir?: string;
 }
 
 /**
@@ -36,6 +40,7 @@ export function readCrate(crateDir: string): Crate {
     package: findPackage(metadata, crateDir),
     workspaceDir: metadata.workspace_root,
     targetDir: metadata.target_directory,
+    buildDir: metadata.build_directory,
   };
 }
 

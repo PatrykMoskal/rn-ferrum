@@ -105,7 +105,10 @@ test("the rustflags of the module and a compiler wrapper stay", (t) => {
   const wrapper = join(module, "../my wrapper");
   chmodSync(wrapper, 0o755);
   setEnv(t, { RUSTC_WRAPPER: wrapper });
+  const warned = warnings(t);
   build(module);
+  // `rustflags` is not a flag for C.
+  assert.deepEqual(warned(), []);
   const text = readFileSync(join(module, binary), "latin1");
   assert.ok(text.includes("flag-from-config"));
   assert.ok(text.includes("./helper/src/lib.rs"));
@@ -160,13 +163,51 @@ const printFlags = `fn main() {
     if name.contains("FLAGS") { std::fs::write(std::path::Path::new("../flags").join(name), value).unwrap(); }
   }
 }`;
-const variables = ["CFLAGS", "CXXFLAGS", "TARGET_CFLAGS", "HOST_CFLAGS", "CFLAGS_aarch64_linux_android"];
+const variables = [
+  "CFLAGS",
+  "CXXFLAGS",
+  "TARGET_CFLAGS",
+  "HOST_CXXFLAGS",
+  "CFLAGS_aarch64_linux_android",
+  "CXXFLAGS_aarch64-linux-android",
+];
+/** Other ways to write `[env] CFLAGS = "-DMINE"` in TOML. */
+const spellings = [
+  '[env]\n"CFLAGS" = "-DMINE"\n',
+  "[env]\n  'CFLAGS'='-DMINE'\n",
+  '[env]\n"\\u0043FLAGS" = "-DMINE"\n',
+  '[env]\n"\\U00000043FLAGS" = "-DMINE"\n',
+  'env.CFLAGS = "-DMINE"\n',
+  'env . "CFLAGS" = "-DMINE"\n',
+  'env = { CFLAGS = "-DMINE" }\n',
+  '[env.CFLAGS]\nvalue = "-DMINE"\n',
+  '[env]\nCFLAGS.value = "-DMINE"\n',
+];
+/** Ways to include more.toml, which sets the flags. */
+const includes = [
+  'include = ["more.toml"]\n',
+  'include = [\n  { path = "more.toml" },\n]\n',
+  '"include" = ["more.toml"]\n',
+  '"incl\\u0075de" = ["more.toml"]\n',
+  '[[include]]\npath = "more.toml"\n',
+  '[[ "include" ]]\npath = "more.toml"\n',
+];
 const inRust = "my-module/rust/.cargo/config.toml";
 const configs: [name: string, variable: string, files: Record<string, string>][] = [
   ...variables.map((variable): [string, string, Record<string, string>] => [
     `${variable} in a cargo config`,
     variable,
     { [inRust]: `[env]\n${variable} = "-DMINE"\n` },
+  ]),
+  ...spellings.map((text): [string, string, Record<string, string>] => [
+    JSON.stringify(text),
+    "CFLAGS",
+    { [inRust]: text },
+  ]),
+  ...includes.map((text): [string, string, Record<string, string>] => [
+    JSON.stringify(text),
+    "CFLAGS",
+    { [inRust]: text, "my-module/rust/.cargo/more.toml": '[env]\nCFLAGS = "-DMINE"\n' },
   ]),
   ["force", "CFLAGS", { [inRust]: '[env]\nCFLAGS = { value = "-DMINE", force = true }\n' }],
   ["a config above the project", "CFLAGS", { ".cargo/config.toml": '[env]\nCFLAGS = "-DMINE"\n' }],
@@ -186,18 +227,14 @@ for (const [name, variable, files] of configs) {
   });
 }
 
-test("a cargo config that includes a file, and cargo options in ubrn.config.yaml", (t) => {
-  for (const files of [
-    { [inRust]: 'include = [{ path = "more.toml", optional = true }]\n' },
-    { "my-module/ubrn.config.yaml": "ios:\n  cargoExtras: [--config, more.toml]\n" },
-  ]) {
-    const module = newModule(t, files);
-    const warned = warnings(t);
-    build(module, `${compile}\nwrite("flags", String(process.env.CFLAGS));`);
-    assert.equal(readFileSync(join(module, "flags"), "utf8"), "undefined");
-    assert.equal(warned().length, 1);
-    t.mock.restoreAll();
-  }
+test("the option --config for cargo in ubrn.config.yaml", (t) => {
+  const module = newModule(t, {
+    "my-module/ubrn.config.yaml": "ios:\n  cargoExtras: [--config, more.toml]\n",
+  });
+  const warned = warnings(t);
+  build(module, `${compile}\nwrite("flags", String(process.env.CFLAGS));`);
+  assert.equal(readFileSync(join(module, "flags"), "utf8"), "undefined");
+  assert.equal(warned().length, 1);
 });
 
 test("a directory with a space or an equals sign", (t) => {
@@ -217,7 +254,7 @@ test("a directory with a space or an equals sign", (t) => {
   }
 });
 
-test("a target directory and a crate outside the project and the home directory", (t) => {
+test("the directories of cargo and a crate outside the project and the home directory", (t) => {
   const root = realpathSync(directory(t));
   const module = newModule(t, {
     "my-module/rust/build.rs":
@@ -233,7 +270,10 @@ test("a target directory and a crate outside the project and the home directory"
   writeFiles(module, {
     "rust/Cargo.toml": readFileSync(manifest, "utf8").replace("../../helper", join(root, "far/helper")),
   });
-  setEnv(t, { CARGO_TARGET_DIR: join(root, "far/target") });
+  setEnv(t, {
+    CARGO_TARGET_DIR: join(root, "far/target"),
+    CARGO_BUILD_BUILD_DIR: join(root, "far/build"),
+  });
   build(module, compile.replaceAll("rust/target", join(root, "far/target")));
   const text = readBinary(module);
   assert.ok(!text.includes(root));
