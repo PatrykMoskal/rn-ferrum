@@ -52,7 +52,9 @@ const simulatorHint =
   "For that, ubrn.config.yaml needs these lines:\n" +
   "ios:\n  targets: [aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios]";
 
-const isInSimulatorSlice = (path: string) => path.includes(`/${simulatorSlice}/`);
+/** If more files are missing, the build has a different problem. */
+const isSettingMissing = (missing: string[]) =>
+  missing.length > 0 && missing.every((path) => path.includes(`/${simulatorSlice}/`));
 
 function platformFiles(library: string, platform: Platform): string[] {
   if (platform === "android") {
@@ -136,7 +138,7 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   if (notWritten.length > 0) {
     throw new Error(
       `The build command did not write ${shortList(notWritten)}. ferrum did not record the build. ` +
-        (missing.some(isInSimulatorSlice)
+        (isSettingMissing(missing)
           ? simulatorHint
           : "If the module does not need an old file any more, delete it."),
     );
@@ -180,8 +182,7 @@ export function checkPackage(moduleDir: string): string[] {
   const complete = (["ios", "android"] as const).filter((platform) => {
     const missing = missingFiles(root, platformFiles(library, platform));
     problems.push(...missing.map((path) => `${path} is missing. ${runScript(platform)}`));
-    // Without any build for iOS, the setting is not the problem.
-    if (missing.length > 0 && missing.every(isInSimulatorSlice)) problems.push(simulatorHint);
+    if (isSettingMissing(missing)) problems.push(simulatorHint);
     return missing.length === 0;
   });
   for (const platform of complete) {

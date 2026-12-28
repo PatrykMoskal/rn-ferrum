@@ -570,6 +570,15 @@ test("a build for one processor of the simulator names the setting that is missi
   ]);
 });
 
+test("a build that writes nothing does not blame the setting for the simulator", (t) => {
+  assert.throws(
+    () => recordBuild(newModule(t), "ios", [process.execPath, "-e", ""]),
+    (error: Error) =>
+      error.message.startsWith("The build command did not write ") &&
+      !error.message.includes(simulatorHint),
+  );
+});
+
 test("options that skip a part of the build", (t) => {
   const module = newModule(t);
   for (const option of ["--no-cargo", "--no-jniLibs", "--no-xcodebuild", "--no-xcframework"]) {
