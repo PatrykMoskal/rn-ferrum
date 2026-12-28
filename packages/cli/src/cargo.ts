@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { Platform } from "./machine.ts";
 
 interface CargoPackage {
   id: string;
@@ -45,8 +44,8 @@ export function readCrate(crateDir: string): Crate {
  * source: the crate itself, and dependencies from a path or a `[patch]`.
  * Fails if Cargo.lock is missing or old, unless cargo may write it.
  */
-export function localCrates(crate: Crate, platform: Platform, mayWriteLock: boolean): string[] {
-  const { packages, resolve: graph } = readResolved(crate, platform, mayWriteLock);
+export function localCrates(crate: Crate, mayWriteLock: boolean): string[] {
+  const { packages, resolve: graph } = readResolved(crate, mayWriteLock);
   const byId = new Map(packages.map((p) => [p.id, p]));
   const dependencies = new Map(graph!.nodes.map((node) => [node.id, node.dependencies]));
   // The set grows in the loop, which also visits the new entries. In a
@@ -59,39 +58,25 @@ export function localCrates(crate: Crate, platform: Platform, mayWriteLock: bool
     .map((p) => dirname(p!.manifest_path));
 }
 
-/** The metadata with all dependencies. Uses the network only if it must. */
-function readResolved(crate: Crate, platform: Platform, mayWriteLock: boolean): Metadata {
-  // ubrn.config.yaml can turn on features, and a feature can add a crate.
-  const all = "--all-features";
-  // Without `--locked`, cargo changes Cargo.lock in the same way as the build.
-  const lock = mayWriteLock ? [] : ["--locked"];
-  const only = targets[platform].flatMap((target) => ["--filter-platform", target]);
-  const attempts = [
-    [all, ...lock],
-    // Without a network, cargo can build although a crate for another system or
-    // for a feature was never downloaded. So ask for less.
-    [all, ...lock, ...only],
-    [...lock, ...only],
-  ];
+/**
+ * The metadata with all dependencies: also those for other systems and for
+ * features that are off, because ubrn.config.yaml can turn on features. If it
+ * cannot list all, it fails: a local crate that is not in the list would be
+ * missing from the record, and nobody would notice a change of it.
+ */
+function readResolved(crate: Crate, mayWriteLock: boolean): Metadata {
+  const read = (...args: string[]) => readMetadata(crateDirectory(crate), ["--all-features", ...args]);
   // With `--offline` and no Cargo.lock, cargo would choose old versions.
   if (existsSync(join(crate.workspaceDir, "Cargo.lock"))) {
-    attempts.unshift([all, "--locked", "--offline"]);
-  }
-  let failure: unknown;
-  for (const args of attempts) {
     try {
-      return readMetadata(crateDirectory(crate), args);
-    } catch (error) {
-      failure = error;
+      return read("--locked", "--offline");
+    } catch {
+      // A crate is not downloaded, or Cargo.lock is old.
     }
   }
-  throw failure;
+  // Without `--locked`, cargo changes Cargo.lock in the same way as the build.
+  return mayWriteLock ? read() : read("--locked");
 }
-
-const targets = {
-  ios: ["aarch64-apple-ios", process.arch === "x64" ? "x86_64-apple-ios" : "aarch64-apple-ios-sim"],
-  android: ["aarch64-linux-android", "x86_64-linux-android"],
-};
 
 const crateDirectory = (crate: Crate) => dirname(crate.package.manifest_path);
 

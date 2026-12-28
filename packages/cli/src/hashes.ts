@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { localCrates, readCrate } from "./cargo.ts";
-import type { Platform } from "./machine.ts";
 
 /** The hash of each file. The keys are paths relative to the module. */
 export type Hashes = Record<string, string>;
@@ -29,9 +28,9 @@ export type Hashes = Record<string, string>;
  * - Edited copies of crates from a registry or Git, such as with `cargo vendor`,
  *   outside the directories of the crates above.
  */
-export function hashSources(root: string, platform: Platform, mayWriteLock: boolean): Hashes {
+export function hashSources(root: string, mayWriteLock: boolean): Hashes {
   const crate = readCrate(join(root, "rust"));
-  const crateDirs = localCrates(crate, platform, mayWriteLock);
+  const crateDirs = localCrates(crate, mayWriteLock);
   const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   // A crate can be in the same directory as the module. All other files there
   // count, because Rust can include any file, such as README.md.
@@ -101,6 +100,9 @@ function configFiles(root: string, workspaceDir: string): string[] {
  * Hashes files and directories with all their files, without the paths for
  * which `skip` is true. Ignores paths that do not exist. A path that cannot be
  * read does not fail, because cargo can build the crate without it.
+ *
+ * Also ignores the output of cargo below `paths`, but never one of `paths`
+ * itself: a target directory can be the directory of a crate.
  */
 export function hashFiles(
   root: string,
@@ -110,35 +112,40 @@ export function hashFiles(
   const hashes: Hashes = {};
   // A link to a directory above it makes a circle. So visit each one only once.
   const visited = new Set<string>();
-  const visit = (path: string) => {
+  const visit = (path: string, isGiven: boolean) => {
     const stat = statSync(path, { throwIfNoEntry: false });
     if (stat?.isFile()) {
       hashes[relative(root, path)] = hash(readFileSync(path));
     } else if (stat?.isDirectory()) {
       const real = realpathSync(path);
       if (visited.has(real)) return;
-      visited.add(real);
       // Sorted, so that a copy of the files gives the same paths.
       const names = readdirSync(path).sort();
-      // cargo writes these to a target directory, the first only if it made it.
-      if (names.includes("CACHEDIR.TAG") || names.includes(".rustc_info.json")) return;
+      if (!isGiven && names.some((name) => cargoFiles.has(name))) return;
+      visited.add(real);
       for (const name of names) {
         if (!ignored.has(name) && !skip(join(real, name))) tryVisit(join(path, name));
       }
     }
   };
-  const tryVisit = (path: string) => {
+  const tryVisit = (path: string, isGiven = false) => {
     try {
-      visit(path);
+      visit(path, isGiven);
     } catch (error) {
       hashes[relative(root, path)] = `not read: ${(error as NodeJS.ErrnoException).code}`;
     }
   };
-  for (const path of paths) tryVisit(resolve(root, path));
+  for (const path of paths) tryVisit(resolve(root, path), true);
   return hashes;
 }
 
-const ignored = new Set([".DS_Store", ".git", "node_modules"]);
+/**
+ * cargo writes the first two to a target directory, the first only if it made
+ * the directory, and the last one to the directory of a profile, such as debug.
+ */
+const cargoFiles = new Set(["CACHEDIR.TAG", ".rustc_info.json", ".cargo-lock"]);
+
+const ignored = new Set([".DS_Store", ".git", "node_modules", ...cargoFiles]);
 
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 

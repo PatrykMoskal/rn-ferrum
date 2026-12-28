@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -329,13 +330,22 @@ test("links in a crate that make a circle, and files that nobody can read", (t) 
   assert.match(stale(module), /build: .*helper\/src\/lib\.rs/);
 });
 
-/** A module that depends on a crate that cargo cannot download, as without a network. */
-function moduleWithoutNetwork(t: TestContext, table: string): string {
+/**
+ * A module without a network, that depends on the crate `win` of a registry.
+ * It was built before, and `isDownloaded` tells if cargo also has `win`.
+ */
+function moduleWithoutNetwork(t: TestContext, table: string, isDownloaded = false): string {
   const module = newModule(t);
   const root = join(module, "..");
-  const line = { name: "win", vers: "1.0.0", deps: [], cksum: "0".repeat(64), features: {}, yanked: false };
+  writeFiles(root, { "win-1.0.0/Cargo.toml": cargo("win").replace("0.1.0", "1.0.0"), "win-1.0.0/src/lib.rs": "" });
+  mkdirSync(join(root, "registry"));
+  // Without the extra files that tar adds on a Mac. cargo refuses them.
+  const env = { ...process.env, COPYFILE_DISABLE: "1" };
+  execFileSync("tar", ["-czf", "registry/win", "win-1.0.0"], { cwd: root, env });
+  const cksum = createHash("sha256").update(readFileSync(join(root, "registry/win"))).digest("hex");
+  const line = { name: "win", vers: "1.0.0", deps: [], cksum, features: {}, yanked: false };
   writeFiles(root, {
-    "index/config.json": JSON.stringify({ dl: `file://${root}/missing/{crate}` }),
+    "index/config.json": JSON.stringify({ dl: `file://${root}/registry/{crate}` }),
     "index/3/w/win": JSON.stringify(line),
     "home/config.toml":
       `[registries.local]\nindex = "file://${root}/index"\n[net]\nretry = 0\ngit-fetch-with-cli = true\n`,
@@ -359,28 +369,40 @@ function moduleWithoutNetwork(t: TestContext, table: string): string {
     if (home === undefined) delete process.env.CARGO_HOME;
     else process.env.CARGO_HOME = home;
   });
+  const cwd = join(module, "rust");
+  if (isDownloaded) execFileSync("cargo", ["fetch", "--quiet"], { cwd, stdio: "pipe" });
+  renameSync(join(root, "registry"), join(root, "offline"));
   // cargo can build it.
-  execFileSync("cargo", ["check", "--quiet"], { cwd: join(module, "rust"), stdio: "pipe" });
+  execFileSync("cargo", ["check", "--quiet"], { cwd, stdio: "pipe" });
   return module;
 }
 
-test("a crate for another system that was not downloaded", (t) => {
-  const module = moduleWithoutNetwork(t, "target.'cfg(windows)'.dependencies");
+const windowsOnly = "target.'cfg(windows)'.dependencies";
+
+test("a build without a network, when cargo has all crates", (t) => {
+  const module = moduleWithoutNetwork(t, windowsOnly, true);
+  const warn = t.mock.method(console, "warn", () => {});
   build(module, "ios");
   build(module, "android");
+  assert.equal(warn.mock.callCount(), 0);
   assert.deepEqual(checkPackage(module), []);
   edit(module, "../helper/src/lib.rs", "// changed");
   assert.match(stale(module), /build: \.\.\/helper\/src\/lib\.rs\./);
 });
 
-test("dependencies that cargo cannot list do not stop the build", (t) => {
-  const module = moduleWithoutNetwork(t, "dev-dependencies");
-  const warn = t.mock.method(console, "warn", () => {});
-  build(module, "ios");
-  assert.ok(existsSync(join(module, iosBinary)));
-  assert.ok(!existsSync(join(module, ".ferrum/builds/ios.json")));
-  assert.match(String(warn.mock.calls[0]?.arguments[0]), /did not record the build.*win/s);
-});
+for (const [crate, table] of Object.entries({
+  "a crate for another system": windowsOnly,
+  "a crate for tests": "dev-dependencies",
+})) {
+  test(`${crate} that was not downloaded: the build runs and is not recorded`, (t) => {
+    const module = moduleWithoutNetwork(t, table);
+    const warn = t.mock.method(console, "warn", () => {});
+    build(module, "ios");
+    assert.ok(existsSync(join(module, iosBinary)));
+    assert.ok(!existsSync(join(module, ".ferrum/builds/ios.json")));
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /did not record the build.*win/s);
+  });
+}
 
 test("a crate from [patch.crates-io]", (t) => {
   const module = newModule(t);
@@ -455,6 +477,22 @@ test("build output, Finder files and files beside the framework do not count", (
   build(module, "android");
   edit(module, "rust/out/output", "");
   assert.deepEqual(checkPackage(module), []);
+});
+
+test("a crate directory that is also the target directory", (t) => {
+  const module = newModule(t);
+  edit(module, "rust/.cargo/config.toml", '[build]\ntarget-dir = "."\n');
+  // Real output of cargo, before and during the build.
+  const compile = (...args: string[]) =>
+    execFileSync("cargo", ["build", "--quiet", ...args], { cwd: join(module, "rust"), stdio: "pipe" });
+  compile();
+  assert.ok(existsSync(join(module, "rust/.rustc_info.json")));
+  const release = `require("node:child_process").execFileSync("cargo", ["build", "--quiet", "--release"], { cwd: "rust" });`;
+  build(module, "ios", release);
+  build(module, "android", release);
+  assert.deepEqual(checkPackage(module), []);
+  edit(module, lib, "// changed");
+  assert.match(stale(module), /build: rust\/src\/lib\.rs\./);
 });
 
 test("binaries and bindings from another build are stale", (t) => {

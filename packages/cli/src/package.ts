@@ -78,7 +78,7 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   let before: Hashes | undefined;
   let failure: unknown;
   try {
-    before = hashSources(root, platform, true);
+    before = hashSources(root, true);
   } catch (error) {
     failure = error;
   }
@@ -94,7 +94,7 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
     );
     return;
   }
-  const sources = hashSources(root, platform, true);
+  const sources = hashSources(root, true);
   // cargo itself can write Cargo.lock.
   const edited = changedFiles(before, sources).filter((path) => basename(path) !== "Cargo.lock");
   if (edited.length > 0) {
@@ -147,7 +147,7 @@ export function checkPackage(moduleDir: string): string[] {
   for (const platform of complete) {
     let sources: Hashes;
     try {
-      sources = hashSources(root, platform, false);
+      sources = hashSources(root, false);
     } catch (error) {
       // For example, Cargo.lock is missing or does not fit Cargo.toml.
       return [...problems, `${(error as Error).message}\n${bothScripts}`];
