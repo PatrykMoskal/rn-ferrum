@@ -73,4 +73,6 @@ Images:
 
 License:
 
-- The project has no license yet. The packages say `UNLICENSED`.
+- The project has the MIT license.
+- `THIRD_PARTY_NOTICES.md` of `rn-ferrum-image` contains the licenses of the Rust crates in its native libraries.
+- A new module from `ferrum create` says `UNLICENSED`. You choose its license.

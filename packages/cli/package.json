@@ -2,7 +2,13 @@
   "name": "rn-ferrum",
   "version": "1.0.0-rc.1",
   "description": "Command line tool for React Native modules written in Rust",
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "homepage": "https://github.com/PatrykMoskal/rn-ferrum",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PatrykMoskal/rn-ferrum.git",
+    "directory": "packages/cli"
+  },
   "type": "module",
   "bin": {
     "ferrum": "dist/index.js"

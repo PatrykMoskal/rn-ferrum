@@ -2,12 +2,12 @@
   "name": "rn-ferrum-image",
   "version": "1.0.0-rc.1",
   "description": "Resize JPEG and PNG images in React Native with Rust",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "Patryk Moskal",
-  "homepage": "https://github.com/OWNER/rn-ferrum",
+  "homepage": "https://github.com/PatrykMoskal/rn-ferrum",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/rn-ferrum.git",
+    "url": "git+https://github.com/PatrykMoskal/rn-ferrum.git",
     "directory": "modules/image"
   },
   "main": "./src/index.tsx",

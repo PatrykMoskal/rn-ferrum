@@ -116,6 +116,11 @@ Then continue with a guide:
 - The versions are fixed. See [Versions](guide/how-it-works.md#versions).
 - The generated code does not check numbers from JavaScript. See [Numbers](guide/writing-modules.md#numbers).
 - An abort is best effort. See [Cancellation](guide/writing-modules.md#cancellation).
-- The project has no license yet. The packages say `UNLICENSED`.
 
 [CHANGELOG.md](CHANGELOG.md) has the full list of known limits.
+
+## License
+
+rn-ferrum has the [MIT license](LICENSE).
+The image module also contains code of other projects.
+[THIRD_PARTY_NOTICES.md](modules/image/THIRD_PARTY_NOTICES.md) contains the licenses of the Rust crates in its native libraries.

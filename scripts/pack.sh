@@ -36,6 +36,7 @@ mkdir "$out"
 
 mkdir "$out/rn-ferrum"
 cp -R "$repo/crates/rn-ferrum/Cargo.toml" "$repo/crates/rn-ferrum/src" "$out/rn-ferrum"
+cp "$repo/LICENSE" "$out/rn-ferrum"
 echo "rn-ferrum/"
 
 mv "$out" "$1"

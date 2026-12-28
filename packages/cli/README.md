@@ -42,4 +42,5 @@ Some names do not work, such as names of system libraries. The command prints th
 
 ## License
 
-This package has no license yet (`UNLICENSED`).
+This package has the MIT license. See `LICENSE`.
+A module that you create says `UNLICENSED`. You choose its license.

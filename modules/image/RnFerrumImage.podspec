@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.authors      = package["author"]
 
   s.platforms    = { :ios => min_ios_version_supported }
-  s.source       = { :git => "https://github.com/OWNER/rn-ferrum.git", :tag => "#{s.version}" }
+  s.source       = { :git => "https://github.com/PatrykMoskal/rn-ferrum.git", :tag => "#{s.version}" }
 
   # The Rust library as a dynamic framework: CocoaPods embeds it in the app
   # and signs it with the app's identity. Nothing here is compiled.

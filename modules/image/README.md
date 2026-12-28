@@ -67,5 +67,5 @@ After an abort, the `name` of the error is `AbortError`.
 
 ## License
 
-This package has no license yet (`UNLICENSED`).
+This package has the MIT license. See `LICENSE`.
 `THIRD_PARTY_NOTICES.md` contains the licenses of the Rust crates in the native libraries.

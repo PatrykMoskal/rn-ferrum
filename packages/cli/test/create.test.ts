@@ -280,10 +280,15 @@ test("scripts/pack.sh leaves no directory after a failure", (t) => {
   assert.throws(pack);
   assert.ok(!existsSync(join(root, "out")));
 
-  writeFiles(root, { "crates/rn-ferrum/Cargo.toml": "", "crates/rn-ferrum/src/lib.rs": "" });
+  writeFiles(root, {
+    LICENSE: "MIT",
+    "crates/rn-ferrum/Cargo.toml": "",
+    "crates/rn-ferrum/src/lib.rs": "",
+  });
   pack();
   assert.ok(existsSync(join(root, "out/image-1.0.0.tgz")));
   assert.ok(existsSync(join(root, "out/rn-ferrum/src/lib.rs")));
+  assert.ok(existsSync(join(root, "out/rn-ferrum/LICENSE")));
   // Fails before it packs: npm prints nothing.
   const noParent = join(root, "missing/out");
   const { status, stdout, stderr } = spawnSync(join(root, "scripts/pack.sh"), [noParent], {

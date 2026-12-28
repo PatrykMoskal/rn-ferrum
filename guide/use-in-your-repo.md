@@ -18,18 +18,23 @@ my-repo/
 ## 1. Make the package files
 
 You do this step in the rn-ferrum repository.
-The repository has no public address yet, so you need a copy of it on your disk.
-You also need a Mac with the tools for iOS and for Android, and several GB of free disk space.
+You need a Mac with the tools for iOS and for Android, and several GB of free disk space.
 
 Do this step also if you want only your own module.
 `ferrum create` needs the command line tool and the Rust crate from it.
 At this time, the script always packs the image module too, so it needs both builds.
 
-1. Run `bun install` in the root of the rn-ferrum repository.
-2. In `modules/image`, run `bunx ferrum doctor` and do the fixes that it prints.
-3. In `modules/image`, run `bun run build:ios`.
-4. When that build is complete, run `bun run build:android`.
-5. In the root, run `pack.sh` with the path of a new directory:
+1. Get the repository. Do this in the directory that contains `my-repo`:
+
+   ```sh
+   git clone https://github.com/PatrykMoskal/rn-ferrum.git
+   ```
+
+2. Run `bun install` in the root of the rn-ferrum repository.
+3. In `modules/image`, run `bunx ferrum doctor` and do the fixes that it prints.
+4. In `modules/image`, run `bun run build:ios`.
+5. When that build is complete, run `bun run build:android`.
+6. In the root, run `pack.sh` with the path of a new directory:
 
 ```sh
 scripts/pack.sh ../my-repo/vendor
