@@ -7,6 +7,10 @@ The crate `rn-ferrum`, the npm package `rn-ferrum` and the npm package `rn-ferru
 This is the first release candidate.
 Test it in your app before you use it in production.
 
+The packages are not on npm or crates.io yet.
+To use them in another repository, build `modules/image` for iOS and for Android, and then run `scripts/pack.sh <new directory>`.
+It writes the npm packages and the Rust crate to that directory.
+
 The code generator that rn-ferrum uses, `uniffi-bindgen-react-native`, is itself a pre-release.
 This version works only with `uniffi-bindgen-react-native` and `@ubjs/*` 0.31.0-8, and with UniFFI 0.31.
 
@@ -40,7 +44,8 @@ Platforms:
 - Expo Go does not work. Use a development build.
 - The web is not supported.
 - 32-bit Android is not supported. The ABIs are `arm64-v8a` and `x86_64`.
-- You can build modules only on macOS and Linux, and for iOS only on macOS.
+- You can build for iOS only on macOS. The tools are written for macOS and Linux, but nobody has tried a build on Linux.
+- iOS crash reports do not show the names of private Rust functions, because the build removes them.
 
 Numbers:
 
