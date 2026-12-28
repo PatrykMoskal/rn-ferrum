@@ -13,11 +13,14 @@ rn-ferrum = {{runtimeDependency}}
 uniffi = "=0.31"
 thiserror = "2"
 
-# Makes the native library about 25% smaller, at the same speed. `lto` has no
-# effect on a crate that is a `lib` and a `cdylib`. Do not set `panic = "abort"`:
-# rn-ferrum catches panics.
+# Makes the native library smaller, at the same speed.
+#
+# - Do not set `strip = "symbols"`: UniFFI reads the symbols of the Android
+#   library to write the TypeScript code. The script build:ios sets it for iOS,
+#   and Gradle does it when it builds an Android app.
+# - Do not set `panic = "abort"`: rn-ferrum catches panics.
+# - `lto` has no effect on a crate that is a `lib` and a `cdylib`.
 [profile.release]
-strip = "symbols"
 codegen-units = 1
 
 # The module is its own workspace, also inside the directory of another one.

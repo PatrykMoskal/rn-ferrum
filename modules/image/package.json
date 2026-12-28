@@ -25,7 +25,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
-    "build:ios": "ferrum record-build ios ubrn build jsi2 ios --config ubrn.config.yaml --and-generate --release",
+    "build:ios": "CARGO_PROFILE_RELEASE_STRIP=symbols ferrum record-build ios ubrn build jsi2 ios --config ubrn.config.yaml --and-generate --release",
     "build:android": "ferrum record-build android ubrn build jsi2 android --config ubrn.config.yaml --and-generate --release",
     "test": "cargo test --manifest-path rust/Cargo.toml && ferrum node-bindings && tsx --test test/*.test.mts",
     "typecheck": "tsc --noEmit",

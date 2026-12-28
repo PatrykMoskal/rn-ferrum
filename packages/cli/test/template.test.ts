@@ -64,13 +64,13 @@ function cargoValue(manifest: string, key: string): string {
 }
 
 test("Cargo.toml of the template and of modules/image agree", () => {
-  for (const key of ["edition", "crate-type", "uniffi", "thiserror", "strip", "codegen-units"]) {
+  for (const key of ["edition", "crate-type", "uniffi", "thiserror", "codegen-units"]) {
     const value = cargoValue(template("rust/Cargo.toml"), key);
     assert.equal(value, cargoValue(image("rust/Cargo.toml"), key), key);
   }
-  // rn-ferrum must catch panics.
+  // rn-ferrum must catch panics, and UniFFI reads the symbols.
   for (const manifest of [template("rust/Cargo.toml"), image("rust/Cargo.toml")]) {
-    assert.doesNotMatch(manifest, /^panic\b/m);
+    assert.doesNotMatch(manifest, /^(panic|strip)\b/m);
   }
 });
 
