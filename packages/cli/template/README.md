@@ -9,7 +9,6 @@ The TypeScript API comes from the Rust code.
 | Tool | Version |
 | --- | --- |
 | Node | 22.13 or later |
-| Bun | 1 or later |
 | Rust | Rust 1.88 or later, installed with rustup 1.28 or later |
 | Rust targets for Android | `aarch64-linux-android` and `x86_64-linux-android` |
 | Rust targets for iOS | `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios` |
@@ -109,22 +108,22 @@ Put these texts in a file `THIRD_PARTY_NOTICES.md` beside `package.json`.
 The tests call the Rust code from Node.
 You do not need a phone or a simulator.
 
-1. Install the dependencies with `bun install`.
-2. Check your machine with `bunx ferrum doctor`.
+1. Install the dependencies with `npm install`.
+2. Check your machine with `npx ferrum doctor`.
    Add `--ios` or `--android` to check for one platform only.
-3. Run the tests with `bun run test`.
+3. Run the tests with `npm run test`.
 
 The first run takes longer, because it builds the code generator.
 
 ## Build the module
 
-1. For iOS, run `bun run build:ios`.
+1. For iOS, run `npm run build:ios`.
 2. For Android, set `ANDROID_HOME` to your Android SDK directory.
-3. Run `bun run build:android`.
+3. Run `npm run build:android`.
 
 A build writes the TypeScript API to `src` and the native code to `ios` and `android`.
 Run one build after the other, not both at the same time.
-After a build, `bun run typecheck` checks the TypeScript code.
+After a build, `npm run typecheck` checks the TypeScript code.
 
 **Run both builds after each change of the Rust code, also after a change of a comment.**
 The documentation comment of an exported function is part of its checksum.

@@ -21,14 +21,14 @@ Add `--ios` or `--android` to check for one platform only.
 
 You need:
 
-- Node 22.13 or later, and Bun
+- Node 22.13 or later
 - Rust 1.88 or later, from rustup
 - on a Mac, five Rust targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`, `aarch64-linux-android` and `x86_64-linux-android`
 - for Android: cargo-ndk in `PATH`, NDK 28 or later, and `ANDROID_HOME` set to the directory of the Android SDK
 - for iOS: Xcode and CocoaPods
 - several GB of free disk space for the builds.
 
-The Node tests in step 3 need only Node, Bun and Rust.
+The Node tests in step 3 need only Node and Rust.
 
 ## 2. Create the module
 
