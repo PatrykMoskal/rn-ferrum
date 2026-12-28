@@ -27,6 +27,13 @@ const iosFiles = [
   iosFile("ios-arm64_x86_64-simulator/my_module.framework/my_module"),
   iosFile("ios-arm64_x86_64-simulator/my_module.framework/Info.plist"),
 ];
+// Also proves that the template follows the advice in the messages.
+const iosTargets = /^ios:\n {2}targets: .*$/m.exec(
+  readFileSync(new URL("../template/ubrn.config.yaml", import.meta.url), "utf8"),
+)![0];
+const simulatorHint =
+  "The library for the simulator must be for both processors. " +
+  `For that, ubrn.config.yaml needs these lines:\n${iosTargets}`;
 const androidBinary = (abi: string) => `android/src/main/jniLibs/${abi}/libmy_module.so`;
 
 const cargo = (name: string, more = "") =>
@@ -104,6 +111,7 @@ test("a module that was not built names each missing part", (t) => {
     ...[...iosFiles, "*.podspec"].map(
       (path) => `${path} is missing. Run the script build:ios.`,
     ),
+    simulatorHint,
     ...[
       androidBinary("arm64-v8a"),
       androidBinary("x86_64"),
@@ -546,6 +554,21 @@ test("a command that does not write each output is not a build", (t) => {
   build(module, "ios");
   build(module, "ios");
   assert.equal(checkPackage(module).length, 1);
+});
+
+test("a build for one processor of the simulator names the setting that is missing", (t) => {
+  const module = newModule(t);
+  build(module, "android");
+  const [program, option, script] = buildCommand("ios") as [string, string, string];
+  const oneProcessor = script.replaceAll("ios-arm64_x86_64-simulator", "ios-arm64-simulator");
+  assert.throws(
+    () => recordBuild(module, "ios", [program, option, oneProcessor]),
+    (error: Error) => error.message.endsWith(simulatorHint) && !error.message.includes("delete"),
+  );
+  assert.deepEqual(checkPackage(module), [
+    ...iosFiles.slice(3).map((path) => `${path} is missing. Run the script build:ios.`),
+    simulatorHint,
+  ]);
 });
 
 test("options that skip a part of the build", (t) => {

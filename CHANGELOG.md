@@ -24,6 +24,8 @@ The Rust crate `rn-ferrum`:
 
 The command line tool `ferrum`:
 
+- For iOS, a module needs three Rust targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`.
+  They are in `ubrn.config.yaml`, under `ios.targets`. A release build of an app for the simulator needs both simulator targets.
 - `create` writes a new module with a Rust crate, tests and build scripts.
 - `doctor` checks the tools on your computer and tells you how to install what is missing.
 - `node-bindings` lets you test a module in Node, without a phone.

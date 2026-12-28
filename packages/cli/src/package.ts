@@ -43,6 +43,17 @@ const bindings = "src/generated";
 /** What both builds write. `*` is any text in a name, and `**` any directories. */
 const sharedFiles = ["src/index.tsx", `${bindings}/*.ts`];
 
+const simulatorSlice = "ios-arm64_x86_64-simulator";
+
+// Without this setting, ubrn builds only for the processor of the Mac. The
+// modules of the first versions of `ferrum create` do not have it.
+const simulatorHint =
+  "The library for the simulator must be for both processors. " +
+  "For that, ubrn.config.yaml needs these lines:\n" +
+  "ios:\n  targets: [aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios]";
+
+const isInSimulatorSlice = (path: string) => path.includes(`/${simulatorSlice}/`);
+
 function platformFiles(library: string, platform: Platform): string[] {
   if (platform === "android") {
     return [
@@ -52,7 +63,7 @@ function platformFiles(library: string, platform: Platform): string[] {
       "android/src/main/java/**/*Package.java",
     ];
   }
-  const frameworks = ["ios-arm64", "ios-arm64_x86_64-simulator"].flatMap((slice) =>
+  const frameworks = ["ios-arm64", simulatorSlice].flatMap((slice) =>
     [library, "Info.plist"].map((file) => `${slice}/${library}.framework/${file}`),
   );
   return [
@@ -117,14 +128,17 @@ export function recordBuild(moduleDir: string, platform: Platform, command: stri
   // each build. The packaging files only have to exist: `excludeFiles` in
   // ubrn.config.yaml keeps an own version of them, and they contain no Rust code.
   const output = readOutput();
+  const missing = missingFiles(root, [...platformFiles(library, platform), ...sharedFiles]);
   const notWritten = [
-    ...missingFiles(root, [...platformFiles(library, platform), ...sharedFiles]),
+    ...missing,
     ...Object.keys(output).filter((path) => oldOutput.get(path) === version(root, path)),
   ];
   if (notWritten.length > 0) {
     throw new Error(
       `The build command did not write ${shortList(notWritten)}. ferrum did not record the build. ` +
-        "If the module does not need an old file any more, delete it.",
+        (missing.some(isInSimulatorSlice)
+          ? simulatorHint
+          : "If the module does not need an old file any more, delete it."),
     );
   }
 
@@ -166,6 +180,7 @@ export function checkPackage(moduleDir: string): string[] {
   const complete = (["ios", "android"] as const).filter((platform) => {
     const missing = missingFiles(root, platformFiles(library, platform));
     problems.push(...missing.map((path) => `${path} is missing. ${runScript(platform)}`));
+    if (missing.some(isInSimulatorSlice)) problems.push(simulatorHint);
     return missing.length === 0;
   });
   for (const platform of complete) {
