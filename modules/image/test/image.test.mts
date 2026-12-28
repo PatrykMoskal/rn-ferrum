@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { crc32, deflateSync } from "node:zlib";
+// index.ts compares the checksums of the bindings and the library.
+import "../.ferrum/node/index.ts";
 import * as image from "../.ferrum/node/ferrum_image.ts";
 
 const { ImageError, ImageError_Tags, OutputFormat } = image;
@@ -59,8 +61,9 @@ test("resizes PNG bytes", async () => {
   assert.ok(result.data instanceof ArrayBuffer);
 });
 
-test("resizes a file", async () => {
+test("resizes a file", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ferrum-image-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const input = join(directory, "in.png");
   const output = join(directory, "out.jpg");
   writeFileSync(input, new Uint8Array(png(400, 300)));
