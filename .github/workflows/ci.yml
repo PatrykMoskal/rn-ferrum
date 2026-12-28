@@ -87,8 +87,9 @@ jobs:
           workspaces: modules/image/rust
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
-      - name: Choose the NDK
+      - name: Install the NDK
         run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
           for name in ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT; do
             echo "$name=$ANDROID_HOME/ndk/$NDK_VERSION" >>"$GITHUB_ENV"
           done
@@ -104,6 +105,9 @@ jobs:
         run: |
           git add --intent-to-add .
           git diff --exit-code
+      - name: Check the package for crates.io
+        run: cargo publish --dry-run --locked
+        working-directory: crates/rn-ferrum
       - name: Pack
         run: |
           scripts/pack.sh "$RUNNER_TEMP/packages"

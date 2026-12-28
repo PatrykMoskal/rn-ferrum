@@ -45,11 +45,13 @@ The workflow has the versions of Rust and of the NDK. Use the same versions for 
 
 The crate, the tool and the image module always have the same version.
 
-1. Set the new version in the crates, the `package.json` files and the documents. Describe it in [CHANGELOG.md](CHANGELOG.md).
-2. Build the image module for iOS and for Android.
-3. Run `bun run notices`, `bun run check`, and `scripts/bare-app.sh` for both platforms. On GitHub, this script does not test a debug build.
-4. Merge the changes into `master`.
-5. Push a tag with the version, such as `v1.0.0-rc.1`, for a commit of `master`.
+1. Set the new version in the crates, the `package.json` files and the documents. Describe it in [CHANGELOG.md](CHANGELOG.md) below a heading with only the version.
+2. Before the first version on crates.io and npm, change the sentences that say that the packages are not there. Search all documents for `not on npm`.
+   Also change the commands that install `.tgz` files. The packages contain some of these documents.
+3. Build the image module for iOS and for Android.
+4. Run `bun run notices`, `bun run check`, and `scripts/bare-app.sh` for both platforms. On GitHub, this script does not test a debug build.
+5. Merge the changes into `master`.
+6. Push a tag with the version, such as `v1.0.0-rc.1`, for a commit of `master`.
 
 The tag starts `.github/workflows/release.yml`. It runs all checks again, and makes a GitHub release with the packages.
 
@@ -57,15 +59,14 @@ The tag starts `.github/workflows/release.yml`. It runs all checks again, and ma
 
 The workflow publishes the packages only if the variable `PUBLISH_PACKAGES` of the repository is `true`.
 It publishes the crate first, then the tool, and then the image module. A module from `ferrum create` needs the crate and the tool.
-The crate and the npm packages each wait for an approval in the environment `publish`.
+The crate and the npm packages each wait for an approval in the environment `publish`. Only tags that start with `v` can use this environment.
 A version with a hyphen gets the npm tag `next`. All other versions get `latest`, the version that people get if they do not name one.
 
 The workflow has no password or token. crates.io and npm must know it as a trusted publisher, and this needs packages that exist.
-So publish the first version by hand:
+So publish the first version by hand, after the GitHub release:
 
-1. Change the sentences that say that the packages are not on npm or crates.io. Search all documents for `not on npm`.
-   Also change the commands that install `.tgz` files. Do this before the release, because the packages contain some of these documents.
-2. In `crates/rn-ferrum`, run `cargo publish`.
-3. Download the two `.tgz` files of the GitHub release. Run `npm publish <file> --tag next` for `rn-ferrum`, and then for `rn-ferrum-image`.
-4. On crates.io and npm, add a trusted publisher to each package: this repository, the workflow `release.yml` and the environment `publish`.
-5. Set the variable `PUBLISH_PACKAGES` to `true`.
+1. Check out the tag. Run `cargo login`, and then `cargo publish` in `crates/rn-ferrum`.
+2. Download the two `.tgz` files of the GitHub release. Run `npm login`, and then `npm publish <file> --tag next` for `rn-ferrum` and for `rn-ferrum-image`.
+   npm can also give the tag `latest` to the first version of a package. Check it with `npm dist-tag ls <package>`.
+3. On crates.io and npm, add a trusted publisher to each package: this repository, the workflow `release.yml` and the environment `publish`.
+4. Set the variable `PUBLISH_PACKAGES` to `true`.
