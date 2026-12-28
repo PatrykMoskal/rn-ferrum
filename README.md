@@ -79,7 +79,15 @@ Read these notes before you use the figures:
 - The two methods use different filters, so the images are not equal.
 - Native modules for images exist too, and this table does not compare them.
 
-To measure on your own device, press **Run benchmark** in the app in `examples/expo`.
+To measure on your own computer, use the app in `examples/expo`.
+The builds need the tools that `bunx ferrum doctor` checks in `modules/image`.
+
+1. Run `bun install` in the root of the repository.
+2. In `modules/image`, run `bun run build:ios` for iOS, `bun run build:android` for Android, or first one and then the other.
+3. In `examples/expo`, run `bun run ios` or `bun run android`. This builds the app, starts it, and starts Metro.
+4. Press **Run benchmark** in the app.
+
+These steps make a debug build. The table shows a release build, so do not compare the figures.
 
 ## Architecture
 
@@ -141,9 +149,11 @@ Then continue with a guide:
 - An abort is best effort. See [Cancellation](guide/writing-modules.md#cancellation).
 
 [CHANGELOG.md](CHANGELOG.md) has the full list of known limits.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the work in this repository, and [SECURITY.md](SECURITY.md) how to report a security problem.
 
 ## License
 
 rn-ferrum has the [MIT license](LICENSE).
+The Expo example has files of the Expo template, with [its own license file](examples/expo/LICENSE).
 The image module also contains code of other projects.
 [THIRD_PARTY_NOTICES.md](modules/image/THIRD_PARTY_NOTICES.md) contains the licenses of the Rust crates in its native libraries.

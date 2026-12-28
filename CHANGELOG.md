@@ -1,6 +1,7 @@
 # Changelog
 
 The crate `rn-ferrum`, the npm package `rn-ferrum` and the npm package `rn-ferrum-image` always have the same version.
+[Version numbers](guide/how-it-works.md#version-numbers) says what a version number promises.
 
 ## 1.0.0-rc.1
 
@@ -25,13 +26,15 @@ The Rust crate `rn-ferrum`:
 
 The command line tool `ferrum`:
 
-- For iOS, a module needs three Rust targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`.
-  They are in `ubrn.config.yaml`, under `ios.targets`. A release build of an app for the simulator needs both simulator targets.
 - `create` writes a new module with a Rust crate, tests and build scripts.
 - `doctor` checks the tools on your computer and tells you how to install what is missing.
 - `node-bindings` lets you test a module in Node, without a phone.
 - `record-build` runs a build and records what it used. It also keeps the paths of your computer out of the native library.
 - `check-package` stops `npm pack` when a build is missing or old, or when a file contains a path of your computer.
+
+For iOS, a module needs three Rust targets: `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`.
+They are in `ubrn.config.yaml`, under `ios.targets`.
+A release build of an app for the simulator needs both simulator targets.
 
 The module `rn-ferrum-image`:
 
@@ -48,6 +51,9 @@ Platforms:
 - The web is not supported.
 - 32-bit Android is not supported. The ABIs are `arm64-v8a` and `x86_64`.
 - You can build for iOS only on macOS. The tools are written for macOS and Linux, but nobody has tried a build on Linux.
+- `ferrum check-package` needs a build for iOS and a build for Android.
+  So `npm pack` and `npm publish` stop for an author who has only Linux, and for a module that is only for Android.
+  `npm pack --ignore-scripts` leaves the check out.
 - iOS crash reports do not show the names of private Rust functions, because the build removes them.
 
 Numbers:

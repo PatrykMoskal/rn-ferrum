@@ -24,6 +24,10 @@ The scripts in its `package.json` use them:
 | `ferrum record-build <ios\|android> <build command>` | runs a build and records what it used |
 | `ferrum check-package` | stops `npm pack` if a build is missing or old |
 
+`ferrum check-package` needs a build for iOS and a build for Android.
+So it cannot pass for an author who has only Linux, or for a module that is only for Android.
+`npm pack --ignore-scripts` leaves the check out.
+
 ## Create a module
 
 rn-ferrum is not on npm or crates.io yet.
@@ -36,6 +40,7 @@ npx --package ../vendor/rn-ferrum-1.0.0-rc.1.tgz ferrum create my-native --local
 
 Then read `my-native/README.md`.
 It lists the tools, the commands and the rules for the Rust code.
+The [guides](https://github.com/PatrykMoskal/rn-ferrum/tree/master/guide) explain each step.
 
 The name can contain lowercase letters, digits and single hyphens, and starts with a letter.
 Some names do not work, such as names of system libraries. The command prints the reason.

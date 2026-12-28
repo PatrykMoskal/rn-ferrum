@@ -266,6 +266,7 @@ pub async fn search_file(path: String, options: SearchOptions) -> Result<Vec<Mat
 `run` puts the work in a queue.
 The module has a fixed number of background threads: one less than the number of processor cores, and at least one.
 If all threads are busy, new work waits.
+Do not wait for another `run` inside the work. All threads can wait for each other.
 
 Put the logic in a function without UniFFI, such as `search`.
 Then a Rust test can call it directly.
@@ -747,6 +748,7 @@ Without it, the first callback stops the test process.
 ## Rules
 
 1. Use `rn_ferrum::run` for slow work.
+   Do not wait for another `run` inside the work. All threads can wait for each other.
 2. Check each number from JavaScript in Rust.
 3. Pass a path or encoded bytes, not decoded data.
 4. Check the token often in long work.

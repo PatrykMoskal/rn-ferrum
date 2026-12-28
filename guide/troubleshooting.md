@@ -13,12 +13,13 @@ Search this page for a part of your message.
 
 ## Tools
 
-Run `npx ferrum doctor` in the module first.
+Run `npx ferrum doctor` in the module first, after `npm install`.
+Without the local tool, npx asks for the npm package `ferrum`. That is a package of somebody else, so do not install it.
 It checks the tools and prints a fix for each problem.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| ``error: no such command: `ndk` `` | cargo-ndk is not in `PATH`. | Run `cargo install cargo-ndk`. Check that `~/.cargo/bin` is in `PATH`. |
+| ``error: no such command: `ndk` `` | cargo-ndk is not in `PATH`. | Run `cargo install cargo-ndk --version 4.1.2 --locked`. Check that `~/.cargo/bin` is in `PATH`. |
 | `Set ANDROID_HOME to your Android SDK directory. It is …, which does not exist.` | The variable has a wrong path. | Correct it in the settings of your shell. On a Mac, Android Studio usually uses `~/Library/Android/sdk`. |
 | `ANDROID_HOME is …, but ANDROID_SDK_ROOT is ….` | The two variables have different paths, and Gradle accepts only one. | Unset `ANDROID_SDK_ROOT`. |
 | `… is not from rustup, so it cannot build for phones.` | A different Rust, such as the one of Homebrew, comes first in `PATH`. | Uninstall it, or put `~/.cargo/bin` before it in `PATH`. |
@@ -132,7 +133,7 @@ Use `error.tag` and `error.inner`. See [Errors](writing-modules.md#errors).
 
 | Text | Cause | Fix |
 | --- | --- | --- |
-| `max_width and max_height must be from 1 to 16384` | An option is 0 or too large. | Correct the option. |
+| `maxWidth and maxHeight must be from 1 to 16384` | An option is 0 or too large. | Correct the option. |
 | `quality must be from 1 to 100` | An option is out of its range. PNG needs a correct value too. | Correct the option. |
 | `ph:// is not supported, only paths and file:// URLs work` | The input is a URL of the photo library. The text can also name `content://`. | Copy the image to a file first. |
 | `the input is a directory` | The path does not name a file. | Correct the path. |

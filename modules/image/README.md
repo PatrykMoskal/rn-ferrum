@@ -55,6 +55,8 @@ The tags are `InvalidOptions`, `UnsupportedFormat`, `TooLarge`, `Decode`, `Encod
 `InvalidOptions`, `Decode`, `Encode` and `Io` have a text in `error.inner.reason`.
 After an abort, the `name` of the error is `AbortError`.
 
+The [guides](https://github.com/PatrykMoskal/rn-ferrum/tree/master/guide) have more examples, and explain the memory limits and the messages.
+
 ## Limits
 
 - HEIC and WebP do not work.

@@ -121,6 +121,9 @@ npx --package ../vendor/rn-ferrum-1.0.0-rc.1.tgz ferrum create my-native --local
 `--local` writes relative paths to `vendor` in the `package.json` and the `Cargo.toml` of the module.
 So the module and `vendor` must stay in the same repository.
 
+The example app `examples/expo` of the rn-ferrum repository uses the image module through Bun workspaces.
+Nobody has tested npm workspaces.
+
 Then continue in [Your first module](first-module.md), up to a function that the app calls:
 
 1. Do its step 1, which checks your computer.

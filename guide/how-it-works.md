@@ -112,6 +112,30 @@ These versions work together, and the packages fix them:
 The tests used React Native 0.88.2, React 19.3.0 and Expo SDK 58.
 The minimum systems are iOS 15.1 and Android 7 (API 24).
 
+### Version numbers
+
+The crate and the two npm packages have one version number, and it follows [Semantic Versioning](https://semver.org).
+From 1.0.0 on, a change that breaks the public parts needs a new major version.
+A pre-release, such as 1.0.0-rc.1, does not promise this.
+
+These parts are public:
+
+- the commands of `ferrum`
+- `run` and `CancelToken` of the crate `rn-ferrum`
+- the documented functions, types and errors of `rn-ferrum-image`.
+
+These parts are not public, and each version can change them:
+
+- the files in `dist/` of the tool
+- the paths in `src/generated`
+- the default export of `rn-ferrum-image`, and its names that start with `uniffi`.
+
+The reason in an error, such as `error.inner.reason`, is a text for people.
+Do not compare it in code, because each version can change it.
+
+A new variant of an error can come in a minor version.
+So a `switch` over `error.tag` needs a default case.
+
 ### Change the versions
 
 A different version of one package can break the module, also a small difference.
