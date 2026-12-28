@@ -52,8 +52,7 @@ function platformFiles(library: string, platform: Platform): string[] {
       "android/src/main/java/**/*Package.java",
     ];
   }
-  // The simulator is arm64 or x86_64, as the Mac that built it.
-  const frameworks = ["ios-arm64", "ios-*-simulator"].flatMap((slice) =>
+  const frameworks = ["ios-arm64", "ios-arm64_x86_64-simulator"].flatMap((slice) =>
     [library, "Info.plist"].map((file) => `${slice}/${library}.framework/${file}`),
   );
   return [

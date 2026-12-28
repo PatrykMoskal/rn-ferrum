@@ -92,3 +92,16 @@ test("the versions in the README are the versions of the template", () => {
     assert.ok(readme.includes(devDependencies[name]), name);
   }
 });
+
+test("the build makes a library for each iOS target that ferrum doctor asks for", () => {
+  const config = template("ubrn.config.yaml");
+  const names = checkMachine({ ...thisMachine(), platform: "darwin", run: () => null }, ["ios"]).map(
+    ({ name }) => name,
+  );
+  const targets = /^ios:\n {2}targets: \[(.*)\]$/m.exec(config)?.[1]?.split(", ") ?? [];
+  assert.deepEqual(
+    targets.map((target) => `Rust target ${target}`),
+    names.filter((name) => name.startsWith("Rust target")),
+  );
+  for (const target of targets) assert.ok(template("README.md").includes(`\`${target}\``), target);
+});

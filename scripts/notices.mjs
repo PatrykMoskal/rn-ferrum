@@ -11,6 +11,7 @@ const output = join(repo, "modules/image/THIRD_PARTY_NOTICES.md");
 const targets = [
   "aarch64-apple-ios",
   "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
   "aarch64-linux-android",
   "x86_64-linux-android",
 ];

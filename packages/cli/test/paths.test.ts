@@ -22,7 +22,7 @@ const compile = `
   // As ubrn does. The linker sets the path of the file as the name.
   if (isMac) execFileSync("install_name_tool", ["-id", "my_module", built], { stdio: "ignore" });
   const library = fs.readFileSync(built);
-  for (const slice of ["ios-arm64", "ios-arm64-simulator"]) {
+  for (const slice of ["ios-arm64", "ios-arm64_x86_64-simulator"]) {
     const framework = "ios/my_module.xcframework/" + slice + "/my_module.framework/";
     write(framework + "my_module", library);
     write(framework + "Info.plist", "");

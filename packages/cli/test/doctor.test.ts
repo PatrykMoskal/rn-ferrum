@@ -18,6 +18,7 @@ const targets = [
   "x86_64-linux-android",
   "aarch64-apple-ios",
   "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
 ];
 const commands: Record<string, string> = {
   [rustup]: `${toolchain} (active, default)\n1.97.1-aarch64-apple-darwin\n`,
@@ -51,7 +52,6 @@ function fakeMachine(
   const outputs: Record<string, string | null> = { ...commands, ...replaced };
   return {
     platform: "darwin",
-    arch: "arm64",
     nodeVersion: "24.11.1",
     env: { ANDROID_HOME: sdk, HOME: home },
     run: (command, args) => outputs[[command, ...args].join(" ")] ?? null,
@@ -83,13 +83,15 @@ const names = (results: CheckResult[]) => results.map((result) => result.name);
 test("complete Mac passes all checks", () => {
   const results = checkMachine(fakeMachine());
   assert.deepEqual(failed(results), []);
-  assert.equal(results.length, 13);
+  assert.equal(results.length, 14);
 });
 
-test("Mac with an Intel processor needs the Intel simulator target", () => {
-  const machine = fakeMachine({ arch: "x64" });
-  assert.equal(onlyFailure(machine).fix, "rustup target add x86_64-apple-ios");
-  assert.ok(!names(checkMachine(machine)).includes("Rust target aarch64-apple-ios-sim"));
+test("each Mac needs the simulator targets of both processors", () => {
+  for (const target of ["aarch64-apple-ios-sim", "x86_64-apple-ios"]) {
+    const installed = targets.filter((other) => other !== target).join("\n");
+    const machine = fakeMachine({ commands: { [targetList]: installed } });
+    assert.equal(onlyFailure(machine).fix, `rustup target add ${target}`);
+  }
 });
 
 test("another system gives one failed check", () => {
@@ -268,6 +270,7 @@ test("--ios and --android limit the checks", () => {
     "Rust 1.88 or later",
     "Rust target aarch64-apple-ios",
     "Rust target aarch64-apple-ios-sim",
+    "Rust target x86_64-apple-ios",
     "Xcode",
     "CocoaPods",
   ]);

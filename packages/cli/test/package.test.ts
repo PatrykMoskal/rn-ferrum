@@ -24,8 +24,8 @@ const iosFiles = [
   iosFile("Info.plist"),
   iosBinary,
   iosFile("ios-arm64/my_module.framework/Info.plist"),
-  iosFile("ios-arm64-simulator/my_module.framework/my_module"),
-  iosFile("ios-arm64-simulator/my_module.framework/Info.plist"),
+  iosFile("ios-arm64_x86_64-simulator/my_module.framework/my_module"),
+  iosFile("ios-arm64_x86_64-simulator/my_module.framework/Info.plist"),
 ];
 const androidBinary = (abi: string) => `android/src/main/jniLibs/${abi}/libmy_module.so`;
 
@@ -101,9 +101,9 @@ test("a module that was not built names each missing part", (t) => {
   assert.deepEqual(problems, [
     "src/index.tsx is missing. Run the scripts build:ios and build:android.",
     "src/generated/*.ts is missing. Run the scripts build:ios and build:android.",
-    ...[...iosFiles, "*.podspec"]
-      .map((path) => path.replace("arm64-simulator", "*-simulator"))
-      .map((path) => `${path} is missing. Run the script build:ios.`),
+    ...[...iosFiles, "*.podspec"].map(
+      (path) => `${path} is missing. Run the script build:ios.`,
+    ),
     ...[
       androidBinary("arm64-v8a"),
       androidBinary("x86_64"),

@@ -12,7 +12,7 @@ The TypeScript API comes from the Rust code.
 | Bun | 1 or later |
 | Rust | Rust 1.88 or later, installed with rustup 1.28 or later |
 | Rust targets for Android | `aarch64-linux-android` and `x86_64-linux-android` |
-| Rust targets for iOS | `aarch64-apple-ios` and `aarch64-apple-ios-sim`, or `x86_64-apple-ios` for the simulator on a Mac with an Intel processor |
+| Rust targets for iOS | `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios` |
 | cargo-ndk | for Android |
 | Android SDK | for Android, with `ANDROID_HOME` set to its directory |
 | Android NDK | 28 or later |

@@ -12,8 +12,8 @@ export function checkRust(machine: Machine, platforms: Platform[]): CheckResult[
     targets.push("aarch64-linux-android", "x86_64-linux-android");
   }
   if (platforms.includes("ios") && machine.platform === "darwin") {
-    const simulator = machine.arch === "x64" ? "x86_64-apple-ios" : "aarch64-apple-ios-sim";
-    targets.push("aarch64-apple-ios", simulator);
+    // Both simulators on each Mac: a release build for a simulator needs both.
+    targets.push("aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-apple-ios");
   }
 
   const found = findToolchain(machine);

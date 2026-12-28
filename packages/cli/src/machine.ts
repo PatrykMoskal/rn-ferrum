@@ -6,7 +6,6 @@ export type Platform = "ios" | "android";
 /** What the checks can learn about a machine. */
 export interface Machine {
   platform: NodeJS.Platform;
-  arch: string;
   nodeVersion: string;
   env: Record<string, string | undefined>;
   run(command: string, args: string[]): string | null; // null: missing command or failure
@@ -22,7 +21,6 @@ export function thisMachine(options: { cwd?: string; timeout?: number } = {}): M
   const { cwd, timeout = 30_000 } = options;
   return {
     platform: process.platform,
-    arch: process.arch,
     nodeVersion: process.versions.node,
     env: process.env,
     run: (command, args) =>
