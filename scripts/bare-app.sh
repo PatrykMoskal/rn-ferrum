@@ -8,11 +8,15 @@
 # Build modules/image for iOS and Android and start the device first.
 # Exit code 0: each configuration of the app logged FERRUM_OK.
 #
-#   FERRUM_DEVICE          the UDID of a simulator, or the serial of an Android device
+#   FERRUM_DEVICE          the UDID of a simulator, or the serial of an Android emulator
 #   FERRUM_CONFIGURATIONS  "debug release" if not set. Only debug uses Metro.
 #   FERRUM_TIMEOUT         seconds to wait for the result of the app, 240 if not set
 #
 # The directory keeps the logs, the screenshots and the app, about 3 GB.
+#
+# The script stops all processes that it starts, but not the server of adb: that
+# stays if it did not run before. On an Android phone, a debug app does not find
+# Metro, because the script does not run `adb reverse`.
 #
 # On a Mac, start an Android emulator with -no-window. macOS slows down an
 # emulator with a hidden window, and then the check of the JS thread fails.
@@ -29,36 +33,56 @@ fail() {
 
 # --- Cleanup: only processes that this script started, by process ID ---
 
-pids=""
 remove_app=""
 
-# Prints a process and all its descendants.
+# Another process can get the ID of one that ended, so the start time counts too.
+identity() {
+  ps -o pid=,lstart= -p "$1" | sed 's/^ *//; s/ *$//'
+}
+
+# True if the process is a child of this script, so this script started it.
+is_child() {
+  [ "$(ps -o ppid= -p "$1" | tr -d ' ')" = $$ ]
+}
+
+# Prints the identity of a process and of all its descendants.
 process_tree() {
   local child
   for child in $(pgrep -P "$1" || true); do process_tree "$child"; done
-  echo "$1"
+  identity "$1" || true
+}
+
+# Usage: signal <signal> <identities>. False if none of the processes runs.
+signal() {
+  local process id result=1
+  while read -r process; do
+    id=${process%% *}
+    if [ -n "$id" ] && [ "$(identity "$id")" = "$process" ]; then
+      kill "-$1" "$id" 2>/dev/null && result=0
+    fi
+  done <<<"$2"
+  return $result
 }
 
 stop() {
   local tree
+  is_child "$1" || return 0
   tree=$(process_tree "$1")
-  # shellcheck disable=SC2086 # one argument for each process
-  kill $tree 2>/dev/null || true
+  signal TERM "$tree" || true
   for _ in $(seq 50); do
-    # shellcheck disable=SC2086
-    kill -0 $tree 2>/dev/null || break
+    signal 0 "$tree" || break
     sleep 0.2
   done
-  # shellcheck disable=SC2086
-  kill -9 $tree 2>/dev/null || true
+  signal KILL "$tree" || true
   wait "$1" 2>/dev/null || true
 }
 
 cleanup() {
-  local code=$? pid
+  local code=$? child
   trap '' INT TERM HUP
   set +e
-  for pid in $pids; do stop "$pid"; done
+  # Not a list of IDs: a signal can come before a new process is in the list.
+  for child in $(pgrep -P $$); do stop "$child"; done
   if [ -n "$remove_app" ]; then "$remove_app" >/dev/null 2>&1; fi
   exit "$code"
 }
@@ -73,10 +97,7 @@ step() {
   shift
   "$@" >"$logs/$name.log" 2>&1 </dev/null &
   pid=$!
-  pids="$pids $pid"
   wait "$pid" || code=$?
-  # The process is gone, and another one can get its ID.
-  pids=${pids% "$pid"}
   if [ "$code" -ne 0 ]; then
     tail -n 40 "$logs/$name.log" >&2
     fail "$name failed with exit code $code. Log: $logs/$name.log"
@@ -121,11 +142,14 @@ android_remove() {
   "$adb" -s "$device" uninstall "$app_id"
 }
 android_read_log() {
-  # From now on, because an earlier app can have logged a result.
-  local now
+  # From now on, and only of this installation: another app can log a result too.
+  local now uid
+  uid=$("$adb" -s "$device" shell pm list packages -U "$app_id" | tr -d '\r' |
+    sed -n "s/^package:$app_id uid://p")
+  [ -n "$uid" ] || fail "Android has no user ID for $app_id."
   now=$("$adb" -s "$device" shell date "+%m-%d_%H:%M:%S.000")
   echo "The log from $now"
-  exec "$adb" -s "$device" logcat -T "${now/_/ }" -s "ReactNativeJS:*" "AndroidRuntime:E"
+  exec "$adb" -s "$device" logcat --uid="$uid" -T "${now/_/ }" -s "ReactNativeJS:*" "AndroidRuntime:E"
 }
 android_launch() {
   "$adb" -s "$device" shell am start -W -n "$app_id/.MainActivity"
@@ -145,10 +169,16 @@ case $platform in
 esac
 [ ! -e "$2" ] || fail "$2 exists. Give a new directory."
 [ -d "$(dirname "$2")" ] || fail "$(dirname "$2") is not a directory. Create it first."
+work=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")
+# The script writes the path into shell and Gradle files.
+case $work in
+  *[\'\"\$\`\\]* | *$'\n'*) fail "The path must not contain a quote, \$, a backslash or a new line: $work" ;;
+esac
 
 device=${FERRUM_DEVICE:-}
 [ -n "$device" ] || fail "Set FERRUM_DEVICE. This script never chooses a device."
 configurations=${FERRUM_CONFIGURATIONS:-debug release}
+[[ $configurations =~ [^[:space:]] ]] || fail "FERRUM_CONFIGURATIONS has no configuration."
 for configuration in $configurations; do
   case $configuration in
     debug | release) ;;
@@ -173,8 +203,7 @@ check_port() {
 case $configurations in *debug*) check_port ;; esac
 "${platform}_check"
 
-mkdir "$2"
-work=$(cd "$2" && pwd -P)
+mkdir "$work"
 logs=$work/logs
 packed=$work/packed
 mkdir "$logs"
@@ -384,9 +413,8 @@ wait_for_metro() {
   check_port
   start_metro >"$logs/metro.log" 2>&1 </dev/null &
   metro=$!
-  pids="$pids $metro"
   for _ in $(seq 60); do
-    kill -0 "$metro" 2>/dev/null || fail "Metro stopped. Log: $logs/metro.log"
+    is_child "$metro" || fail "Metro stopped. Log: $logs/metro.log"
     if curl -fsS -m 5 -i "http://localhost:$port/status" >"$headers" 2>/dev/null; then
       grep -F "$work/$app" "$headers" >/dev/null || fail "Another Metro uses port $port."
       echo "ok    metro"
@@ -424,7 +452,6 @@ run_app() {
 
   "${platform}_read_log" >"$log" 2>&1 </dev/null &
   reader=$!
-  pids="$pids $reader"
   # Both readers print a line when they are ready.
   for _ in $(seq 100); do
     [ ! -s "$log" ] || break
@@ -434,7 +461,7 @@ run_app() {
 
   deadline=$((SECONDS + limit))
   while [ -z "$result" ] && [ $SECONDS -lt $deadline ]; do
-    kill -0 "$reader" 2>/dev/null || fail "The log of the device stopped. Log: $log"
+    is_child "$reader" || fail "The log of the device stopped. Log: $log"
     if grep -E 'FERRUM_FAIL' "$log" >/dev/null; then
       result=FERRUM_FAIL
     elif grep -E '(^|[^A-Z_])FERRUM_OK *$' "$log" >/dev/null; then
@@ -449,7 +476,6 @@ run_app() {
   step "screenshot-$1" "${platform}_screenshot" "$work/$platform-$1.png"
   grep -E 'FERRUM_|AndroidRuntime' "$log" || true
   stop "$reader"
-  pids=${pids% "$reader"}
 
   [ -n "$result" ] || fail "$1: the app logged no result in $limit s. A later one does not count. Log: $log"
   [ "$result" = FERRUM_OK ] || fail "$1: the app logged FERRUM_FAIL. Log: $log"
@@ -465,7 +491,6 @@ for configuration in $configurations; do
     run_app debug
     # A release app must run without Metro.
     stop "$metro"
-    pids=${pids% "$metro"}
   else
     run_app release
   fi
