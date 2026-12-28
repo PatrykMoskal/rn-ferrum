@@ -223,7 +223,12 @@ fn read_png_header(input: impl BufRead + Seek, with_profile: bool) -> Result<Hea
         } else {
             decoded
         },
-        metadata: PROFILE_COPIES * profile_length(info.icc_profile.as_deref()),
+        // The decoder holds the EXIF data and the chunk that it came from.
+        metadata: PROFILE_COPIES * profile_length(info.icc_profile.as_deref())
+            + 2 * info
+                .exif_metadata
+                .as_ref()
+                .map_or(0, |exif| exif.len() as u64),
         orientation: orientation(info.exif_metadata.as_deref()),
         with_profile,
     })
@@ -251,4 +256,30 @@ fn checked_pixels(width: u32, height: u32, channels: u64) -> Result<u64, ImageEr
         return Err(ImageError::TooLarge);
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn png_with_exif(exif: Vec<u8>) -> Vec<u8> {
+        let mut info = png::Info::with_size(1, 1);
+        info.exif_metadata = Some(exif.into());
+        let mut data = Vec::new();
+        let encoder = png::Encoder::with_info(&mut data, info).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0]).unwrap();
+        writer.finish().unwrap();
+        data
+    }
+
+    #[test]
+    fn png_exif_counts_as_metadata() {
+        let metadata = |length| {
+            let data = png_with_exif(vec![0; length]);
+            Header::read(Cursor::new(data)).unwrap().metadata
+        };
+        assert_eq!(metadata(1_000_000) - metadata(0), 2_000_000);
+    }
 }
