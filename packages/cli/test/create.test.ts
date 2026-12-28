@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs, {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -249,4 +251,40 @@ test("new module passes its own tests", (t) => {
   const pack = run("npm", "pack", "--dry-run");
   assert.notEqual(pack.status, 0);
   assert.match(pack.stderr, /src\/index\.tsx is missing/);
+});
+
+test("a build of the CLI removes old files from dist", (t) => {
+  const copy = directory(t);
+  const source = join(repo, "packages/cli");
+  for (const path of ["src", "tsconfig.json", "package.json"]) {
+    cpSync(join(source, path), join(copy, path), { recursive: true });
+  }
+  symlinkSync(join(repo, "node_modules"), join(copy, "node_modules"), "dir");
+  writeFiles(copy, { "dist/old.js": "" });
+  execFileSync("bun", ["run", "build"], { cwd: copy, stdio: "pipe" });
+  assert.ok(existsSync(join(copy, "dist/index.js")));
+  assert.ok(!existsSync(join(copy, "dist/old.js")));
+});
+
+test("scripts/pack.sh leaves no directory after a failure", (t) => {
+  const root = directory(t);
+  const manifest = (name: string, prepack: string) =>
+    JSON.stringify({ name, version: "1.0.0", scripts: { prepack } });
+  writeFiles(root, {
+    "packages/cli/package.json": manifest("cli", "true"),
+    "modules/image/package.json": manifest("image", "true"),
+  });
+  cpSync(join(repo, "scripts/pack.sh"), join(root, "scripts/pack.sh"));
+  const pack = () => execFileSync(join(root, "scripts/pack.sh"), [join(root, "out")], { stdio: "pipe" });
+  // The packages are ready, and the crate is missing.
+  assert.throws(pack);
+  assert.ok(!existsSync(join(root, "out")));
+
+  writeFiles(root, { "crates/rn-ferrum/Cargo.toml": "", "crates/rn-ferrum/src/lib.rs": "" });
+  pack();
+  assert.ok(existsSync(join(root, "out/image-1.0.0.tgz")));
+  assert.ok(existsSync(join(root, "out/rn-ferrum/src/lib.rs")));
+  // A second run must not change the files.
+  assert.throws(pack);
+  assert.ok(!existsSync(join(root, "out/files")));
 });

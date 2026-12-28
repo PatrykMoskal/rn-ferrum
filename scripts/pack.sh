@@ -15,12 +15,15 @@ if [ $# -ne 1 ]; then
 fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# First, so that a missing or old build leaves no directory behind.
-(cd "$repo/modules/image" && npm run --silent prepack)
+# Never mixes two versions in one directory.
+if [ -e "$1" ]; then
+  echo "$1 exists. Give a new directory." >&2
+  exit 1
+fi
 
-# Fails if the directory exists, so that it never mixes two versions.
-mkdir "$1"
-out=$(cd "$1" && pwd)
+# A failure leaves only a temporary directory behind.
+out=$(mktemp -d)/files
+mkdir "$out"
 
 # npm prints the names of the files that it writes.
 (cd "$repo/packages/cli" && npm pack --silent --pack-destination "$out")
@@ -29,3 +32,5 @@ out=$(cd "$1" && pwd)
 mkdir "$out/rn-ferrum"
 cp -R "$repo/crates/rn-ferrum/Cargo.toml" "$repo/crates/rn-ferrum/src" "$out/rn-ferrum"
 echo "rn-ferrum/"
+
+mv "$out" "$1"
