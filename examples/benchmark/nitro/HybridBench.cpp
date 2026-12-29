@@ -36,7 +36,8 @@ std::shared_ptr<ArrayBuffer> HybridBench::makeBytes(double size) { return ArrayB
 std::shared_ptr<Promise<double>> HybridBench::countPrimes(double limit) {
   return Promise<double>::async([limit = uint32_t(limit)] {
     uint32_t count = 0;
-    for (uint32_t number = 2; number <= limit; number++) count += isPrime(number);
+    // 64 bits, because a 32-bit counter never passes a limit of UINT32_MAX.
+    for (uint64_t number = 2; number <= limit; number++) count += isPrime(uint32_t(number));
     return double(count);
   });
 }
@@ -50,14 +51,14 @@ std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> HybridBench::downscale(co
     std::vector<uint8_t> out(outW * outH * 4);
     for (size_t oy = 0; oy < outH; oy++) {
       for (size_t ox = 0; ox < outW; ox++) {
-        uint32_t sum[4] = {0, 0, 0, 0};
+        uint64_t sum[4] = {0, 0, 0, 0};
         for (size_t y = oy * f; y < (oy + 1) * f; y++) {
           const uint8_t* pixel = in + (y * w + ox * f) * 4;
           for (size_t i = 0; i < f; i++, pixel += 4) {
             for (size_t c = 0; c < 4; c++) sum[c] += pixel[c];
           }
         }
-        for (size_t c = 0; c < 4; c++) out[(oy * outW + ox) * 4 + c] = uint8_t(sum[c] / uint32_t(f * f));
+        for (size_t c = 0; c < 4; c++) out[(oy * outW + ox) * 4 + c] = uint8_t(sum[c] / uint64_t(f * f));
       }
     }
     return ArrayBuffer::move(std::move(out));

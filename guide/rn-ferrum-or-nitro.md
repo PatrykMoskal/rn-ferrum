@@ -87,9 +87,9 @@ A smaller figure is better.
 | Pass 48 MB | 5.4 ms | 0.17 µs | 9.5 ms | 0.22 µs |
 | Return 1 MB | 255 µs | 58 µs | 109 µs | 16 µs |
 | Pass 48 MB, async | 6.4 ms | 4.2 ms | 11.8 ms | 8.2 ms |
-| Pass 48 MB, async: JavaScript waits | 5.8 ms | 4.2 ms | 9.8 ms | 8.0 ms |
+| Pass 48 MB, async: JavaScript waits at the start | 5.8 ms | 4.2 ms | 9.8 ms | 8.0 ms |
 | Shrink a raw image of 4000 × 3000 pixels | 12.0 ms | 9.4 ms | 17.7 ms | 14.0 ms |
-| Shrink the raw image: JavaScript waits | 4.5 ms | 3.4 ms | 9.7 ms | 8.0 ms |
+| Shrink the raw image: JavaScript waits at the start | 4.5 ms | 3.4 ms | 9.7 ms | 8.0 ms |
 | Count the primes to 5 million | 167 ms | 171 ms | 174 ms | 175 ms |
 | Count the primes to 2 million, 8 tasks at one time | 53.4 ms | 54.9 ms | 156 ms | 114 ms |
 
@@ -98,6 +98,7 @@ Read these notes before you use the figures:
 - The app ran on a simulator and an emulator, which use the processor of a Mac with an M4 Pro. These are not figures of a phone.
 - Each figure is the median of three runs. In a run, the two modules took turns, and the result was the median of 7 to 21 samples.
 - "Pass" reads only the first and the last byte. So it shows the cost of the call, and not of work with the data.
+- "JavaScript waits at the start" is the time until the function returns its promise. It does not include the time to convert the result on the JavaScript thread. For the raw image, rn-ferrum copies the returned bytes there.
 - We compiled the C++ code with `-O3`, the same level as Rust. The Android template of Nitro uses `-O2`.
 - With 8 tasks at one time on Android, rn-ferrum used 3 threads, because the emulator has 4 cores. One core stays free for the app. Nitro can use more threads than there are cores.
 - We did not measure memory, app size, start time, Swift or Kotlin.

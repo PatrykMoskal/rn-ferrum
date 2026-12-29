@@ -78,13 +78,16 @@ async function async_(name: string, call: (l: Lib) => Promise<unknown>, rounds =
 }
 
 async function verify(image: ArrayBuffer) {
+  const bytes = new Uint8Array(image);
+  const touched = bytes.length + bytes[0] + bytes[bytes.length - 1];
   for (const lib of names) {
     const l = libs[lib];
     check(l.add(1, 2) === 3 && (await l.addAsync(1, 2)) === 3, lib + " add");
     check(l.echoString("zażółć 🦀") === "zażółć 🦀", lib + " string");
     check(JSON.stringify(l.echoItems(items(3))) === JSON.stringify(items(3)), lib + " items");
-    check(l.touchBytes(image) === (await l.touchBytesAsync(image)), lib + " bytes");
-    check(l.makeBytes(10).byteLength === 10, lib + " make");
+    check(l.touchBytes(image) === touched && (await l.touchBytesAsync(image)) === touched, lib + " bytes");
+    const made = new Uint8Array(l.makeBytes(10));
+    check(made.length === 10 && made.every((v) => v === 7), lib + " make");
     check((await l.countPrimes(1_000_000)) === 78498, lib + " primes");
   }
   const a = new Uint8Array(await libs.rust.downscale(image, 4000, 3000, 5));
@@ -99,7 +102,7 @@ const items = (n: number) =>
 async function run() {
   const image = new ArrayBuffer(4000 * 3000 * 4);
   const words = new Uint32Array(image);
-  for (let i = 0; i < words.length; i++) words[i] = Math.imul(i, 2654435761);
+  for (let i = 0; i < words.length; i++) words[i] = Math.imul(i + 1, 2654435761);
   const small = new ArrayBuffer(1024), mb = new ArrayBuffer(1 << 20);
   const list = items(100), text = "a string of 26 characters.", long = "x".repeat(10_000);
   await verify(image);

@@ -97,18 +97,18 @@ pub async fn downscale(
         let mut out = vec![0u8; out_w * out_h * 4];
         for oy in 0..out_h {
             for ox in 0..out_w {
-                let mut sum = [0u32; 4];
+                let mut sum = [0u64; 4];
                 for y in oy * f..(oy + 1) * f {
                     let start = (y * w + ox * f) * 4;
                     for pixel in data[start..start + f * 4].chunks_exact(4) {
                         for c in 0..4 {
-                            sum[c] += u32::from(pixel[c]);
+                            sum[c] += u64::from(pixel[c]);
                         }
                     }
                 }
                 let at = (oy * out_w + ox) * 4;
                 for (byte, sum) in out[at..at + 4].iter_mut().zip(sum) {
-                    *byte = (sum / (f * f) as u32) as u8;
+                    *byte = (sum / (f * f) as u64) as u8;
                 }
             }
         }
