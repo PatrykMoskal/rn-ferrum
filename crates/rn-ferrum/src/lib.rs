@@ -1,4 +1,9 @@
-//! Runs blocking Rust work on a background thread pool, for async exports.
+//! Runs blocking Rust work on a background thread pool, for async exports, and
+//! passes [`Bytes`] to and from JavaScript.
+
+mod bytes;
+
+pub use bytes::Bytes;
 
 use futures_channel::oneshot;
 use rayon::{ThreadPool, ThreadPoolBuilder};

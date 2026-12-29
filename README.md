@@ -4,6 +4,10 @@ With rn-ferrum you write a React Native module in Rust and call it from TypeScri
 You write no Swift, no Kotlin and no C++.
 The tools make the TypeScript API from the Rust code.
 
+Your module is not a Turbo Module, an Expo Module or a Nitro Module.
+It works in an app with Expo or without Expo, and beside modules of each kind.
+See [Not tied to a module framework](guide/rn-ferrum-or-nitro.md#not-tied-to-a-module-framework).
+
 rn-ferrum does not have a fixed purpose.
 You decide what the Rust code does: search, parsing, compression, cryptography, or something else.
 The image module in this repository is one worked example.
@@ -58,6 +62,8 @@ Do not use rn-ferrum when:
 - your app must run in Expo Go, on the web, on 32-bit Android or on the old architecture of React Native.
 - you cannot accept a pre-release. The code generator below rn-ferrum is one too.
 
+[rn-ferrum or Nitro Modules](guide/rn-ferrum-or-nitro.md) compares the two, with a benchmark, and tells you when Nitro is the better choice.
+
 ## Benchmark
 
 The task: make a JPEG of 800 × 600 from a test image, a color gradient of 4000 × 3000 pixels in a JPEG of 341 KB.
@@ -78,6 +84,7 @@ Read these notes before you use the figures:
 - The JavaScript library is jpeg-js, in Hermes, the JavaScript engine of React Native. It ran one time, without a warm-up.
 - The two methods use different filters, so the images are not equal.
 - Native modules for images exist too, and this table does not compare them.
+- For the cost of calls and data, see the [benchmark with Nitro Modules](guide/rn-ferrum-or-nitro.md#benchmark).
 
 To measure on your own computer, use the app in `examples/expo`.
 The builds need the tools that `bunx ferrum doctor` checks in `modules/image`.
@@ -112,11 +119,12 @@ flowchart TB
 
 | Directory | Content |
 | --- | --- |
-| `crates/rn-ferrum` | the Rust crate: `run` and `CancelToken` |
+| `crates/rn-ferrum` | the Rust crate: `run`, `CancelToken` and `Bytes` |
 | `packages/cli` | the command line tool `ferrum` |
 | `modules/image` | `rn-ferrum-image`, which resizes JPEG and PNG images |
 | `examples/expo` | an app that uses the image module |
 | `examples/guide` | the code of the guides, with tests in Node |
+| `examples/benchmark` | the code of the benchmark with Nitro Modules |
 
 ## Quick start
 
@@ -138,6 +146,7 @@ Then continue with a guide:
 | [Write modules](guide/writing-modules.md) | learn async work, errors, types, callbacks and the rules |
 | [Resize images](guide/image.md) | use `rn-ferrum-image` |
 | [How it works](guide/how-it-works.md) | learn the parts, the threads and the versions |
+| [rn-ferrum or Nitro Modules](guide/rn-ferrum-or-nitro.md) | choose between the two |
 | [Troubleshooting](guide/troubleshooting.md) | find the cause of a message |
 
 ## Status and limits

@@ -36,7 +36,7 @@ pub fn resize(
     stop_if(is_cancelled())?;
 
     Ok(ResizedImage {
-        data: encode(resized, icc_profile, options)?,
+        data: encode(resized, icc_profile, options)?.into(),
         width,
         height,
     })

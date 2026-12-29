@@ -368,6 +368,7 @@ version = "1.0.0-rc.1"
 dependencies = [
  "futures-channel",
  "rayon",
+ "uniffi_core",
 ]
 
 [[package]]

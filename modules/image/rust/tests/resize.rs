@@ -42,7 +42,7 @@ fn transparent_png() -> Vec<u8> {
 }
 
 fn resize(data: Vec<u8>, options: ResizeOptions) -> Result<ResizedImage, ImageError> {
-    block_on(resize_image(data, options))
+    block_on(resize_image(data.into(), options))
 }
 
 fn resize_file(input: &str, output: &Path) -> Result<ferrum_image::ImageSize, ImageError> {

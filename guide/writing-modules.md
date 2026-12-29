@@ -469,7 +469,7 @@ pub fn first_word(text: String) -> Option<String> {
 | `u64`, `i64` | `bigint` |
 | `bool` | `boolean` |
 | `String` | `string` |
-| `Vec<u8>` | `ArrayBuffer` |
+| `rn_ferrum::Bytes`, `Vec<u8>` | `ArrayBuffer`. Use `Bytes`, see [Bytes or file paths](#bytes-or-file-paths). |
 | `Vec<T>` | `Array<T>` |
 | `HashMap<K, V>` | `Map<K, V>` |
 | `Option<T>` | `T \| undefined` |
@@ -540,27 +540,34 @@ export function volumeOrDefault(input: number): number {
 
 ## Bytes or file paths
 
-A `Vec<u8>` argument is an `ArrayBuffer` in TypeScript.
+A `Bytes` argument is an `ArrayBuffer` in TypeScript.
+In Rust, use `Bytes` as a `&[u8]`. `.into()` changes a `Vec<u8>` to `Bytes` and back, without a copy.
+You can also return `Bytes`, and use it in a record.
+
 This is the file `sum_bytes.rs`:
 
 ```rust
+use rn_ferrum::Bytes;
+
 /// Adds all bytes. The generated code copies `data` before this function starts.
 #[uniffi::export]
-pub async fn sum_bytes(data: Vec<u8>) -> u64 {
+pub async fn sum_bytes(data: Bytes) -> u64 {
     rn_ferrum::run(move |_| data.iter().map(|&byte| u64::from(byte)).sum()).await
 }
 ```
 
 The generated code copies the bytes on the JavaScript thread, also for an async function.
 `rn_ferrum::run` cannot prevent this.
-This table shows how long the call of `sum_bytes` blocked JavaScript:
+`Vec<u8>` is an `ArrayBuffer` in TypeScript too, but UniFFI copies it one byte at a time.
+`Bytes` copies all bytes at once.
+This table shows how long the call of `sum_bytes` blocked JavaScript with each type:
 
-| Size | Time |
-| --- | --- |
-| 1 MB | 1 ms |
-| 5 MB | 4 ms |
-| 12 MB | 10 ms |
-| 50 MB | 41 ms |
+| Size | `Bytes` | `Vec<u8>` |
+| --- | --- | --- |
+| 1 MB | 0.1 ms | 1 ms |
+| 5 MB | 0.2 ms | 4 ms |
+| 12 MB | 0.5 ms | 10 ms |
+| 50 MB | 2 ms | 41 ms |
 
 These are medians of 15 calls in Node 24 on a Mac with an M4 Pro processor.
 They are not measurements of a phone, and an app uses different code for the copy.
