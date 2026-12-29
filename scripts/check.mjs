@@ -1,5 +1,6 @@
 // `bun run check`: all checks that need no phone and no simulator.
 // The groups run at the same time, and the steps of a group one after the other.
+// `bun run check <group> ...` runs only these groups, for a computer with few processors.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,12 +17,12 @@ const guideCrate = "examples/guide/rust";
 /** Each step is a directory and a command. */
 const first = [[cli, "bun run build"]];
 const groups = {
-  "runtime crate": [
+  runtime: [
     [runtime, "cargo fmt --check"],
     [runtime, "cargo clippy --locked --quiet --all-targets -- -D warnings"],
     [runtime, "cargo test --locked --quiet"],
   ],
-  "image module and guide": [
+  image: [
     [imageCrate, "cargo fmt --check"],
     [imageCrate, "cargo clippy --locked --quiet --all-targets -- -D warnings"],
     [image, "bun run test"],
@@ -31,7 +32,7 @@ const groups = {
     [guide, "bun run test"],
     [guide, "bun run typecheck"],
   ],
-  CLI: [[cli, "bun run test"]],
+  cli: [[cli, "bun run test"]],
   other: [
     [cli, "rustfmt --check --edition 2021 template/rust/src/lib.rs test/fixtures/add/src/lib.rs"],
     [image, "bun run typecheck"],
@@ -40,6 +41,14 @@ const groups = {
     [".", "node scripts/check-docs.mjs"],
   ],
 };
+
+const names = process.argv.slice(2);
+const unknown = names.filter((name) => !Object.hasOwn(groups, name));
+if (unknown.length > 0) {
+  console.error(`No group ${unknown.join(", ")}. The groups are: ${Object.keys(groups).join(", ")}.`);
+  process.exit(1);
+}
+const chosen = Object.entries(groups).filter(([name]) => names.length === 0 || names.includes(name));
 
 const seconds = (since) => `${((performance.now() - since) / 1000).toFixed(1)} s`;
 
@@ -67,8 +76,8 @@ async function runGroup([group, steps]) {
 }
 
 const start = performance.now();
-const isBuilt = await runGroup(["CLI", first]);
-const results = isBuilt ? await Promise.all(Object.entries(groups).map(runGroup)) : [false];
+const isBuilt = await runGroup(["cli", first]);
+const results = isBuilt ? await Promise.all(chosen.map(runGroup)) : [false];
 const failed = results.includes(false);
 console.log(`${failed ? "Some checks failed" : "All checks passed"} in ${seconds(start)}.`);
 process.exitCode = failed ? 1 : 0;

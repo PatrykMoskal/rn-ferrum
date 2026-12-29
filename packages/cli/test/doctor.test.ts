@@ -346,7 +346,10 @@ test("ferrum doctor --ios --android checks both, and rejects other options", (t)
   const bin = directory(t);
   assert.match(doctor(bin, {}, "--android").stdout, /cargo-ndk/);
   assert.doesNotMatch(doctor(bin, {}, "--ios").stdout, /cargo-ndk/);
-  assert.match(doctor(bin, {}, "--ios", "--android").stdout, /Rust target .*-ios\n[^]*cargo-ndk/);
+  const both = doctor(bin, {}, "--ios", "--android").stdout;
+  assert.match(both, /cargo-ndk/);
+  // Without a Mac, the check for iOS is that it needs one.
+  assert.match(both, process.platform === "darwin" ? /Rust target .*-ios\n/ : /fail {2}macOS\n/);
   const { status, stderr } = doctor(bin, {}, "--web");
   assert.equal(status, 1);
   assert.match(stderr, /--web/);
