@@ -32,7 +32,7 @@ fn many_large_and_small_images_all_finish() {
                     format: OutputFormat::Jpeg,
                     quality: 80,
                 };
-                Some(Box::pin(resize_image(data, options)))
+                Some(Box::pin(resize_image(data.into(), options)))
             })
             .collect();
 

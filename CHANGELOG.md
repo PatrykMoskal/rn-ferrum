@@ -23,6 +23,7 @@ The Rust crate `rn-ferrum`:
 - `run` does slow work on a background thread, so the JavaScript thread stays free.
 - An `AbortSignal` in JavaScript sets a token. Your Rust code reads the token and stops.
 - A panic in Rust rejects the promise. The app does not stop.
+- `Bytes` passes large data between JavaScript and Rust. It copies all bytes at once, and `Vec<u8>` one byte at a time.
 
 The command line tool `ferrum`:
 

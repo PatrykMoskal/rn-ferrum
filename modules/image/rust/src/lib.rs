@@ -8,6 +8,7 @@ mod source;
 use header::{check_input_length, Header};
 use memory::MEMORY;
 use resize::{check_options, peak_memory, resize, stop_if};
+use rn_ferrum::Bytes;
 use source::{open_regular_file, to_path, write_atomic};
 use std::io::{BufReader, Cursor, Read, Seek};
 
@@ -32,7 +33,7 @@ pub struct ResizeOptions {
 
 #[derive(uniffi::Record)]
 pub struct ResizedImage {
-    pub data: Vec<u8>,
+    pub data: Bytes,
     pub width: u32,
     pub height: u32,
 }
@@ -67,10 +68,7 @@ pub enum ImageError {
 /// calls after it. The budget does not include `data` of calls that wait, or
 /// finished results. So do not start many calls with large `data` at one time.
 #[uniffi::export]
-pub async fn resize_image(
-    data: Vec<u8>,
-    options: ResizeOptions,
-) -> Result<ResizedImage, ImageError> {
+pub async fn resize_image(data: Bytes, options: ResizeOptions) -> Result<ResizedImage, ImageError> {
     rn_ferrum::run(move |cancel| resize_data(&data, &options, &|| cancel.is_cancelled())).await
 }
 

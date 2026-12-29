@@ -107,7 +107,7 @@ These versions work together, and the packages fix them:
 | --- | --- |
 | `uniffi-bindgen-react-native` | exactly 0.31.0-8, a pre-release |
 | `@ubjs/core`, `@ubjs/node`, `@ubjs/react-native` | exactly 0.31.0-8 |
-| `uniffi` | 0.31 |
+| `uniffi`, `uniffi_core` | 0.31 |
 
 The tests used React Native 0.88.2, React 19.3.0 and Expo SDK 58.
 The minimum systems are iOS 15.1 and Android 7 (API 24).
@@ -121,7 +121,7 @@ A pre-release, such as 1.0.0-rc.1, does not promise this.
 These parts are public:
 
 - the commands of `ferrum`
-- `run` and `CancelToken` of the crate `rn-ferrum`
+- `run`, `CancelToken` and `Bytes` of the crate `rn-ferrum`
 - the documented functions, types and errors of `rn-ferrum-image`.
 
 These parts are not public, and each version can change them:
@@ -142,6 +142,7 @@ A different version of one package can break the module, also a small difference
 
 1. Change `uniffi-bindgen-react-native`, the three `@ubjs` packages and `uniffi` together.
    Use a version of `uniffi` that the generator supports.
+   The crate `rn-ferrum` uses `uniffi_core`, which must have the same version as `uniffi` in your module.
 2. Run the Node tests.
 3. Build the module for iOS and for Android.
 4. Change `@ubjs/react-native` in each app to the same version, and install the new module.
