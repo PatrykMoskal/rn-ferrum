@@ -16,7 +16,7 @@ This page compares rn-ferrum 1.0.0-rc.1 with Nitro 0.37.2. A later version can b
 - [Differences](#differences)
 - [What the choice means for you](#what-the-choice-means-for-you)
 - [Benchmark](#benchmark)
-- [Use without React Native](#use-without-react-native)
+- [Not tied to a module framework](#not-tied-to-a-module-framework)
 
 ## Which one to use
 
@@ -103,14 +103,26 @@ Read these notes before you use the figures:
 - We did not measure memory, app size, start time, Swift or Kotlin.
 - The author of rn-ferrum published this benchmark. [`examples/benchmark`](../examples/benchmark/README.md) has the code, so you can check it and run it.
 
-## Use without React Native
+## Not tied to a module framework
 
-The Rust code of a module does not depend on React Native.
-You can call it from other Rust programs, and test it in Node.
-UniFFI can also make Swift, Kotlin and Python code from a crate.
-The tool `ferrum` does not do this, and we have not tested it.
+React Native has more than one framework for native modules.
+With each one, you write the module for that framework:
 
-For apps, the tools of rn-ferrum support only React Native, with or without Expo.
+| Framework | Language of the module | Your module uses |
+| --- | --- | --- |
+| Turbo Modules | Objective-C, Java, Kotlin, C++ | the interfaces that React Native generates |
+| Expo Modules | Swift, Kotlin | the module API of the package `expo` |
+| Nitro Modules | C++, Swift, Kotlin | the interfaces that Nitro generates |
+| rn-ferrum | Rust | normal Rust functions with `#[uniffi::export]` |
 
-The core of Nitro does not depend on React Native either.
-Its documents say that it works in each environment that uses JSI.
+A module of rn-ferrum uses none of the other three.
+So you can use it in an app with Expo or without Expo, and beside modules of each framework.
+The Rust code does not know React Native. You can also call it from other Rust programs.
+
+There are two limits:
+
+- The package `@ubjs/react-native` contains one small Turbo Module. It connects all rn-ferrum modules with JavaScript.
+  You do not write code for it, but rn-ferrum needs an app with the new architecture of React Native.
+- Your module depends on UniFFI and on its code generator. See [Versions](how-it-works.md#versions).
+
+We measured only Nitro Modules, and not Turbo Modules or Expo Modules.

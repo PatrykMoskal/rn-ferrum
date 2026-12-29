@@ -4,6 +4,10 @@ With rn-ferrum you write a React Native module in Rust and call it from TypeScri
 You write no Swift, no Kotlin and no C++.
 The tools make the TypeScript API from the Rust code.
 
+Your module is not a Turbo Module, an Expo Module or a Nitro Module.
+It works in an app with Expo or without Expo, and beside modules of each kind.
+See [Not tied to a module framework](guide/rn-ferrum-or-nitro.md#not-tied-to-a-module-framework).
+
 rn-ferrum does not have a fixed purpose.
 You decide what the Rust code does: search, parsing, compression, cryptography, or something else.
 The image module in this repository is one worked example.
